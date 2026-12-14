@@ -120,7 +120,7 @@ export default function CoachProfilePage() {
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
-      <div className="max-w-2xl space-y-6">
+      <div className="max-w-2xl mx-auto space-y-6">
         <div>
           <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
             Identidad white-label

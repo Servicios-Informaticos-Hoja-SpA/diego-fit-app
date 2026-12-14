@@ -311,7 +311,7 @@ export function TacticalBoardCanvas({
       return currentStep?.pieces ?? [];
     }
 
-    // Sequence all ball arrows in this step: passes & dribbles in creation order, then shots!
+    // Sequence all ball arrows in this step: passes/dribbles in order, then shots!
     const orderedBallArrows = [
       ...fromStep.arrows.filter(
         (a) => a.kind === "pass" || a.kind === "dribble"
@@ -319,15 +319,48 @@ export function TacticalBoardCanvas({
       ...fromStep.arrows.filter((a) => a.kind === "shot"),
     ];
 
+    const rawT = Math.max(0, Math.min(1, clamped - segIndex));
+    const totalBallSlots = orderedBallArrows.length;
+
+    // Map any dribbling player to their exact dribble slot so player & ball move
+    // in lockstep during the dribble, and hold position while a subsequent shot fires.
+    const dribbleSlotByPieceId = new Map<
+      string,
+      { slotIdx: number; arrow: (typeof orderedBallArrows)[number] }
+    >();
+    if (totalBallSlots > 0) {
+      orderedBallArrows.forEach((arrow, slotIdx) => {
+        if (arrow.kind !== "dribble") return;
+        let carrierId = arrow.sourcePieceId;
+        if (!carrierId) {
+          let bestDist = 12;
+          for (const p of fromStep.pieces) {
+            if (
+              p.type === "ball" ||
+              p.type === "cone" ||
+              p.type === "hurdle" ||
+              p.type === "ring"
+            ) {
+              continue;
+            }
+            const dist = Math.hypot(p.x - arrow.from.x, p.y - arrow.from.y);
+            if (dist < bestDist) {
+              bestDist = dist;
+              carrierId = p.id;
+            }
+          }
+        }
+        if (carrierId && !dribbleSlotByPieceId.has(carrierId)) {
+          dribbleSlotByPieceId.set(carrierId, { slotIdx, arrow });
+        }
+      });
+    }
+
     const toById = new Map(toStep.pieces.map((p) => [p.id, p]));
     return fromStep.pieces.map((fromPiece) => {
-      if (fromPiece.type === "ball" && orderedBallArrows.length > 0) {
-        const rawT = Math.max(0, Math.min(1, clamped - segIndex));
-        const scaled = rawT * orderedBallArrows.length;
-        const subIdx = Math.min(
-          Math.floor(scaled),
-          orderedBallArrows.length - 1
-        );
+      if (fromPiece.type === "ball" && totalBallSlots > 0) {
+        const scaled = rawT * totalBallSlots;
+        const subIdx = Math.min(Math.floor(scaled), totalBallSlots - 1);
         const subT = easeInOutCubic(scaled - subIdx);
         const activeBallArrow = orderedBallArrows[subIdx];
         return {
@@ -338,6 +371,27 @@ export function TacticalBoardCanvas({
           y:
             activeBallArrow.from.y +
             (activeBallArrow.to.y - activeBallArrow.from.y) * subT,
+        };
+      }
+
+      // Synchronize dribbling player with the ball's dribble time window
+      const dribbleInfo = dribbleSlotByPieceId.get(fromPiece.id);
+      if (dribbleInfo && totalBallSlots > 0) {
+        const slotStart = dribbleInfo.slotIdx / totalBallSlots;
+        const slotEnd = (dribbleInfo.slotIdx + 1) / totalBallSlots;
+        const slotProgress =
+          rawT <= slotStart
+            ? 0
+            : rawT >= slotEnd
+            ? 1
+            : easeInOutCubic((rawT - slotStart) / (slotEnd - slotStart));
+        const target = toById.get(fromPiece.id);
+        const destX = target ? target.x : dribbleInfo.arrow.to.x;
+        const destY = target ? target.y : dribbleInfo.arrow.to.y;
+        return {
+          ...fromPiece,
+          x: fromPiece.x + (destX - fromPiece.x) * slotProgress,
+          y: fromPiece.y + (destY - fromPiece.y) * slotProgress,
         };
       }
 

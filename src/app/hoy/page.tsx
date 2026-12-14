@@ -6,6 +6,7 @@ import { collection, getDocs, query, where } from "firebase/firestore";
 import { Check, WifiOff } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
+import { TodaySkeleton } from "@/components/ui/Skeletons";
 import {
   formatWeekRangeLabel,
   getSantiagoTodayIso,
@@ -202,9 +203,7 @@ export default function ClientTodayPage() {
 
         {/* Stacked Sessions + PC Right Summary Column */}
         {loading ? (
-          <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-            Cargando programación...
-          </div>
+          <TodaySkeleton />
         ) : weekSessions.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-6 sm:p-8 space-y-4">
             <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">

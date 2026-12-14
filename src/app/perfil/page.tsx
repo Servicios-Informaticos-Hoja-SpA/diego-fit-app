@@ -53,7 +53,7 @@ export default function ClientProfilePage() {
 
   return (
     <AppShell allowedRoles={["client"]}>
-      <div className="max-w-2xl space-y-6">
+      <div className="max-w-2xl mx-auto space-y-6">
         <div>
           <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
             Cuenta personal

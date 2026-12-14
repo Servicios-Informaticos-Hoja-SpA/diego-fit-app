@@ -13,6 +13,7 @@ import {
   FormSection,
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
+import { ListCardSkeleton } from "@/components/ui/Skeletons";
 import {
   getSantiagoTodayIso,
   getWeekDays,
@@ -78,6 +79,7 @@ export default function CoachClientsPage() {
     async function load() {
       const params = new URLSearchParams({
         role: "client",
+        coachId: profile!.uid,
         status,
         page: String(page),
         limit: "10",
@@ -101,25 +103,21 @@ export default function CoachClientsPage() {
           }
         }
 
-        // Direct Firestore fallback if API route failed
+        // Direct Firestore fallback if API route failed (always scoped to this coach/master's own students)
         if (!loadedFromApi && !cancelled) {
           const db = getFirebaseDb();
-          const usersQ =
-            profile!.role === "master"
-              ? query(collection(db, "users"), where("role", "==", "client"))
-              : query(
-                  collection(db, "users"),
-                  where("coachId", "==", profile!.uid)
-                );
+          const usersQ = query(
+            collection(db, "users"),
+            where("coachId", "==", profile!.uid)
+          );
           const usersSnap = await getDocs(usersQ);
           if (!cancelled) {
             let list: Array<UserDoc & { readOnly?: boolean }> = usersSnap.docs
-              .map((d) => {
-                const u = { ...(d.data() as UserDoc), uid: d.id };
-                const readOnly =
-                  profile!.role === "master" && u.coachId !== profile!.uid;
-                return { ...u, readOnly };
-              })
+              .map((d) => ({
+                ...(d.data() as UserDoc),
+                uid: d.id,
+                readOnly: false,
+              }))
               .filter((u) => u.role === "client");
 
             if (status === "active") list = list.filter((u) => u.active);
@@ -570,9 +568,7 @@ export default function CoachClientsPage() {
         {/* Client List */}
         <div className="rounded-2xl border border-border bg-card overflow-hidden">
           {loading ? (
-            <div className="p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-              Cargando alumnos...
-            </div>
+            <ListCardSkeleton rows={4} />
           ) : !data || data.items.length === 0 ? (
             <div className="p-8 text-center text-sm text-muted-foreground">
               No se encontraron alumnos con los filtros seleccionados.

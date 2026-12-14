@@ -90,7 +90,7 @@ export default function CoachTemplatesPage() {
         const token = await getIdToken();
         if (token && !cancelled) {
           try {
-            const exRes = await fetch("/api/exercises/search?limit=48", {
+            const exRes = await fetch("/api/exercises/search?limit=200", {
               headers: { Authorization: `Bearer ${token}` },
             });
             if (exRes.ok && !cancelled) {

@@ -2,11 +2,46 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
+import { BrandLogo } from "@/components/brand/BrandLogo";
+import { useTheme } from "@/components/theme/ThemeProvider";
 import {
   buildYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
 } from "@/lib/media/youtube";
 import { cn } from "@/lib/utils";
+
+interface BrandMediaPlaceholderProps {
+  compact?: boolean;
+  className?: string;
+}
+
+/**
+ * Clean branded placeholder using the coach's custom logo or the Kinetic Arc mark
+ * whenever an exercise has no video and no photo assigned.
+ */
+export function BrandMediaPlaceholder({
+  compact = false,
+  className,
+}: BrandMediaPlaceholderProps) {
+  const { brand } = useTheme();
+  return (
+    <div
+      className={cn(
+        "flex h-full w-full items-center justify-center bg-secondary/40 select-none",
+        className
+      )}
+    >
+      <div className="opacity-70">
+        <BrandLogo
+          brandName={brand.brandName}
+          logoUrl={brand.logoUrl}
+          size={compact ? 22 : 40}
+          showWordmark={false}
+        />
+      </div>
+    </div>
+  );
+}
 
 interface YouTubeFacadeProps {
   videoId?: string | null;
@@ -30,12 +65,10 @@ function shouldRespectDataSaver(): boolean {
 }
 
 /**
- * Resource-efficient YouTube video facade:
- * - Renders a lightweight thumbnail (~15KB) by default (zero iframe cost).
- * - Only mounts a single youtube-nocookie iframe when clicked OR when
- *   `autoPlayWhenVisible` is true, element is in viewport, tab is visible,
- *   and data-saver / reduced-motion are off.
- * - Priority: YouTube video > fallbackMediaUrl (API GIF/image) > clean placeholder.
+ * Resource-efficient media facade:
+ * - Priority: YouTube video > fallbackMediaUrl (photo/GIF) > Brand Logo placeholder.
+ * - Renders a lightweight thumbnail by default; mounts iframe only on tap or
+ *   when `autoPlayWhenVisible` is true and in viewport.
  */
 export function YouTubeFacade({
   videoId,
@@ -50,6 +83,7 @@ export function YouTubeFacade({
   const [manualPlay, setManualPlay] = useState(false);
   const [inView, setInView] = useState(false);
   const [tabVisible, setTabVisible] = useState(true);
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     if (!autoPlayWhenVisible || !videoId) return;
@@ -82,7 +116,7 @@ export function YouTubeFacade({
       (autoPlayWhenVisible && inView && tabVisible && !shouldRespectDataSaver()));
 
   if (!videoId) {
-    if (fallbackMediaUrl) {
+    if (fallbackMediaUrl && !imgFailed) {
       return (
         <div
           className={cn(
@@ -95,6 +129,7 @@ export function YouTubeFacade({
             src={fallbackMediaUrl}
             alt={title}
             loading="lazy"
+            onError={() => setImgFailed(true)}
             className="h-full w-full object-cover"
           />
         </div>
@@ -104,11 +139,11 @@ export function YouTubeFacade({
     return (
       <div
         className={cn(
-          "flex aspect-video w-full items-center justify-center rounded-xl border border-border bg-secondary/40 text-xs uppercase tracking-widest text-muted-foreground",
+          "aspect-video w-full overflow-hidden rounded-xl border border-border",
           className
         )}
       >
-        Sin video asignado
+        <BrandMediaPlaceholder />
       </div>
     );
   }

@@ -31,6 +31,7 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { SimpleLineChart } from "@/components/charts/SimpleLineChart";
 import { AppShell } from "@/components/layout/AppShell";
+import { BrandMediaPlaceholder } from "@/components/media/YouTubeFacade";
 import { SessionEditor } from "@/components/planner/SessionEditor";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
 import { useTheme } from "@/components/theme/ThemeProvider";
@@ -145,6 +146,7 @@ function CoachClientPlannerContent() {
 
   const todayIso = getSantiagoTodayIso();
   const [client, setClient] = useState<UserDoc | null>(null);
+  const [ownerCoachName, setOwnerCoachName] = useState<string | null>(null);
   const [allClientSessions, setAllClientSessions] = useState<
     ScheduledSessionDoc[]
   >([]);
@@ -219,6 +221,26 @@ function CoachClientPlannerContent() {
         if (!clientSnap.exists() || cancelled) return;
         const clientData = clientSnap.data() as UserDoc;
         setClient(clientData);
+
+        if (clientData.coachId && clientData.coachId !== profile!.uid) {
+          try {
+            const ownerSnap = await getDoc(
+              doc(db, "users", clientData.coachId)
+            );
+            if (ownerSnap.exists() && !cancelled) {
+              const owner = ownerSnap.data() as UserDoc;
+              setOwnerCoachName(
+                `${owner.firstName} ${owner.lastName}`.trim() ||
+                  owner.branding?.brandName ||
+                  owner.email
+              );
+            }
+          } catch {
+            // Non-blocking
+          }
+        } else {
+          setOwnerCoachName(null);
+        }
 
         // Fetch all scheduledSessions for this client so BOTH weekly & monthly/history views are instant
         const [
@@ -300,7 +322,7 @@ function CoachClientPlannerContent() {
         const token = await getIdToken();
         if (token && !cancelled) {
           try {
-            const exRes = await fetch("/api/exercises/search?limit=48", {
+            const exRes = await fetch("/api/exercises/search?limit=200", {
               headers: { Authorization: `Bearer ${token}` },
             });
             if (exRes.ok && !cancelled) {
@@ -740,7 +762,9 @@ function CoachClientPlannerContent() {
               {client?.clientProfile?.goal
                 ? ` · Objetivo: ${client.clientProfile.goal}`
                 : ""}
-              {isReadOnly ? " · Vista solo lectura (Master)" : ""}
+              {isReadOnly
+                ? ` · Alumno de ${ownerCoachName || "otro entrenador"} (Solo lectura)`
+                : ""}
             </p>
           </div>
 
@@ -2078,9 +2102,7 @@ function CoachClientPlannerContent() {
                                               className="h-full w-full object-cover"
                                             />
                                           ) : (
-                                            <div className="h-full w-full flex items-center justify-center text-xs text-muted-foreground">
-                                              —
-                                            </div>
+                                            <BrandMediaPlaceholder compact />
                                           )}
                                         </div>
                                       )}

@@ -24,7 +24,10 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { YouTubeFacade } from "@/components/media/YouTubeFacade";
+import {
+  BrandMediaPlaceholder,
+  YouTubeFacade,
+} from "@/components/media/YouTubeFacade";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
 import { Button } from "@/components/ui/button";
 import { getFirebaseDb } from "@/lib/firebase/client";
@@ -820,7 +823,9 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                                         alt={it.exerciseNameSnapshot}
                                         className="h-full w-full object-cover"
                                       />
-                                    ) : null}
+                                    ) : (
+                                      <BrandMediaPlaceholder compact />
+                                    )}
                                   </div>
                                 )}
                                 <div className="min-w-0 flex-1">

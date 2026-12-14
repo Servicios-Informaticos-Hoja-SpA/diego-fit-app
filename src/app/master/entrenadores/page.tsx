@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
+import { ChevronDown, ChevronUp, ExternalLink, Users } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,7 @@ import {
   FormSection,
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
+import { ListCardSkeleton } from "@/components/ui/Skeletons";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
 import type {
@@ -23,6 +26,13 @@ import type {
 export default function MasterCoachesPage() {
   const { profile, getIdToken } = useAuth();
   const [data, setData] = useState<PaginatedUsersResponse | null>(null);
+  const [clientsByCoach, setClientsByCoach] = useState<
+    Record<string, UserDoc[]>
+  >({});
+  const [logsCountByCoach, setLogsCountByCoach] = useState<
+    Record<string, number>
+  >({});
+  const [expandedCoachId, setExpandedCoachId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -82,6 +92,38 @@ export default function MasterCoachesPage() {
               limit: 50,
               totalPages: 1,
             });
+          }
+        }
+
+        // Load all clients and workoutLogs for Master oversight per coach
+        if (!cancelled) {
+          const db = getFirebaseDb();
+          const [clientsRes, logsRes] = await Promise.allSettled([
+            getDocs(
+              query(collection(db, "users"), where("role", "==", "client"))
+            ),
+            getDocs(collection(db, "workoutLogs")),
+          ]);
+
+          if (!cancelled && clientsRes.status === "fulfilled") {
+            const grouped: Record<string, UserDoc[]> = {};
+            for (const d of clientsRes.value.docs) {
+              const u = { ...(d.data() as UserDoc), uid: d.id };
+              if (!u.coachId) continue;
+              if (!grouped[u.coachId]) grouped[u.coachId] = [];
+              grouped[u.coachId].push(u);
+            }
+            setClientsByCoach(grouped);
+          }
+
+          if (!cancelled && logsRes.status === "fulfilled") {
+            const counts: Record<string, number> = {};
+            for (const d of logsRes.value.docs) {
+              const cid = String(d.data().coachId || "");
+              if (!cid) continue;
+              counts[cid] = (counts[cid] || 0) + 1;
+            }
+            setLogsCountByCoach(counts);
           }
         }
       } catch {
@@ -352,61 +394,179 @@ export default function MasterCoachesPage() {
 
         <div className="rounded-2xl border border-border bg-card overflow-hidden">
           {loading ? (
-            <div className="p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-              Cargando entrenadores...
-            </div>
+            <ListCardSkeleton rows={3} />
           ) : !data || data.items.length === 0 ? (
             <div className="p-8 text-center text-sm text-muted-foreground">
               Todavía no hay entrenadores subarrendados registrados.
             </div>
           ) : (
             <div className="divide-y divide-border">
-              {data.items.map((coach) => (
-                <div
-                  key={coach.uid}
-                  className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="text-sm font-semibold">
-                      {coach.firstName} {coach.lastName} ·{" "}
-                      <span className="text-muted-foreground font-normal">
-                        {coach.branding?.brandName || "Sin submarca"}
-                      </span>
-                    </div>
-                    <div className="text-xs text-muted-foreground mt-0.5">
-                      {coach.email}
-                      {coach.subscription?.nextDueDate && (
-                        <span>
-                          {" "}
-                          · Vencimiento opcional: {coach.subscription.nextDueDate}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+              {data.items.map((coach) => {
+                const coachClients = clientsByCoach[coach.uid] ?? [];
+                const activeClientsCount = coachClients.filter(
+                  (c) => c.active
+                ).length;
+                const completedLogs = logsCountByCoach[coach.uid] ?? 0;
+                const isExpanded = expandedCoachId === coach.uid;
+                const loginPath = `/login/${
+                  coach.branding?.loginSlug || coach.uid
+                }`;
 
-                  <div className="flex items-center gap-3">
-                    <span className="flex items-center gap-1.5 text-xs font-medium">
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{
-                          backgroundColor: coach.active
-                            ? "var(--brand-accent)"
-                            : "var(--destructive)",
-                        }}
-                      />
-                      {coach.active ? "Activo" : "Inactivo"}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleToggleCoach(coach)}
-                      className="text-xs"
-                    >
-                      {coach.active ? "Desactivar (en cascada)" : "Reactivar"}
-                    </Button>
+                return (
+                  <div key={coach.uid} className="p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className="h-9 w-9 rounded-xl border border-border shrink-0 flex items-center justify-center text-xs font-black uppercase"
+                          style={{
+                            backgroundColor:
+                              coach.branding?.accentHex || "var(--secondary)",
+                            color: "#09090B",
+                          }}
+                        >
+                          {coach.firstName.slice(0, 1)}
+                          {coach.lastName.slice(0, 1)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>
+                              {coach.firstName} {coach.lastName}
+                            </span>
+                            <span className="text-xs font-medium text-muted-foreground">
+                              · {coach.branding?.brandName || "Sin submarca"}
+                            </span>
+                          </div>
+                          <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>{coach.email}</span>
+                            <Link
+                              href={loginPath}
+                              target="_blank"
+                              className="inline-flex items-center gap-1 font-mono text-foreground/80 hover:text-brand-accent"
+                            >
+                              {loginPath}
+                              <ExternalLink className="h-3 w-3" />
+                            </Link>
+                            {coach.subscription?.nextDueDate && (
+                              <span>
+                                · Vencimiento ({coach.subscription.period}):{" "}
+                                {coach.subscription.nextDueDate}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mt-1.5 tabular-metrics text-muted-foreground">
+                            <span>
+                              Alumnos:{" "}
+                              <strong className="text-foreground">
+                                {activeClientsCount}/{coachClients.length}
+                              </strong>{" "}
+                              activos
+                            </span>
+                            <span>
+                              Entrenamientos registrados:{" "}
+                              <strong className="text-foreground">
+                                {completedLogs}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <span className="flex items-center gap-1.5 text-xs font-medium mr-1">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor: coach.active
+                                ? "var(--brand-accent)"
+                                : "var(--destructive)",
+                            }}
+                          />
+                          {coach.active ? "Activo" : "Inactivo"}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setExpandedCoachId(isExpanded ? null : coach.uid)
+                          }
+                          className="text-xs gap-1.5"
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                          Alumnos ({coachClients.length})
+                          {isExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleToggleCoach(coach)}
+                          className="text-xs"
+                        >
+                          {coach.active
+                            ? "Desactivar (en cascada)"
+                            : "Reactivar"}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Expandable list of this coach's students */}
+                    {isExpanded && (
+                      <div className="rounded-xl border border-border bg-secondary/25 overflow-hidden">
+                        <div className="px-4 py-2.5 border-b border-border text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                          Alumnos de {coach.firstName} {coach.lastName} (
+                          {coachClients.length}) · Supervisión solo lectura
+                        </div>
+                        {coachClients.length === 0 ? (
+                          <div className="p-4 text-xs text-muted-foreground">
+                            Este entrenador todavía no tiene alumnos asignados.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-border">
+                            {coachClients.map((client) => (
+                              <div
+                                key={client.uid}
+                                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold flex flex-wrap items-center gap-2">
+                                    <span>
+                                      {client.firstName} {client.lastName}
+                                    </span>
+                                    <span className="text-[11px] text-muted-foreground font-normal">
+                                      · Alumno de {coach.firstName}{" "}
+                                      {coach.lastName}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground truncate">
+                                    {client.email}
+                                    {client.clientProfile?.goal
+                                      ? ` · ${client.clientProfile.goal}`
+                                      : ""}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {client.active ? "Activo" : "Inactivo"}
+                                  </span>
+                                  <Link
+                                    href={`/coach/alumnos/${client.uid}`}
+                                    className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11px] font-semibold hover:bg-secondary whitespace-nowrap"
+                                  >
+                                    Ver ficha
+                                  </Link>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

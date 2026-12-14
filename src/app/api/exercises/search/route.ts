@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     const includeExternal = searchParams.get("includeExternal") === "true";
     const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
     const limit = Math.min(
-      48,
+      200,
       Math.max(1, parseInt(searchParams.get("limit") ?? "12", 10) || 12)
     );
 

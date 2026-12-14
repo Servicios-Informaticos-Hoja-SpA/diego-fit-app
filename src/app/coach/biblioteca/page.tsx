@@ -5,7 +5,10 @@ import { collection, getDocs, query, where } from "firebase/firestore";
 import { Play } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
-import { YouTubeFacade } from "@/components/media/YouTubeFacade";
+import {
+  BrandMediaPlaceholder,
+  YouTubeFacade,
+} from "@/components/media/YouTubeFacade";
 import { Button } from "@/components/ui/button";
 import {
   FIELD_INPUT_CLASS,
@@ -14,6 +17,7 @@ import {
   FormSection,
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
+import { ExerciseGridSkeleton } from "@/components/ui/Skeletons";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import {
   extractYouTubeVideoId,
@@ -86,6 +90,7 @@ export default function CoachExerciseLibraryPage() {
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [youtubeStartSec, setYoutubeStartSec] = useState("");
   const [youtubeEndSec, setYoutubeEndSec] = useState("");
+  const [fallbackMediaUrl, setFallbackMediaUrl] = useState("");
   const [alternativeIds, setAlternativeIds] = useState<string[]>([]);
 
   // Detail preview modal
@@ -265,6 +270,7 @@ export default function CoachExerciseLibraryPage() {
     setYoutubeUrl("");
     setYoutubeStartSec("");
     setYoutubeEndSec("");
+    setFallbackMediaUrl("");
     setAlternativeIds([]);
     setFormError(null);
     setShowForm(true);
@@ -292,6 +298,7 @@ export default function CoachExerciseLibraryPage() {
         ? String(ex.youtubeEndSec)
         : ""
     );
+    setFallbackMediaUrl(ex.fallbackMediaUrl || "");
     setAlternativeIds(ex.alternativeExerciseIds || []);
     setFormError(null);
     setShowForm(true);
@@ -334,6 +341,7 @@ export default function CoachExerciseLibraryPage() {
         youtubeUrl: youtubeUrl.trim() || null,
         youtubeStartSec: youtubeStartSec ? Number(youtubeStartSec) : null,
         youtubeEndSec: youtubeEndSec ? Number(youtubeEndSec) : null,
+        fallbackMediaUrl: fallbackMediaUrl.trim() || null,
         alternativeExerciseIds: alternativeIds,
       };
 
@@ -645,11 +653,11 @@ export default function CoachExerciseLibraryPage() {
             </FormSection>
 
             <FormSection
-              title="3. Video demostrativo (YouTube)"
-              description="Acepta enlaces no listados, Shorts o enlaces normales."
+              title="3. Video de YouTube o Foto demostrativa"
+              description="Podés agregar un video de YouTube (no listado o normal), una foto por URL, o ambos. Si lo dejás vacío se mostrará el logo de tu marca."
             >
               <div>
-                <label className={FIELD_LABEL_CLASS}>URL de YouTube</label>
+                <label className={FIELD_LABEL_CLASS}>URL de YouTube (opcional)</label>
                 <input
                   type="url"
                   value={youtubeUrl}
@@ -659,37 +667,52 @@ export default function CoachExerciseLibraryPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={FIELD_LABEL_CLASS}>Inicio (seg)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={youtubeStartSec}
-                    onChange={(e) => setYoutubeStartSec(e.target.value)}
-                    placeholder="Opcional"
-                    className={`${FIELD_INPUT_CLASS} tabular-metrics`}
-                  />
-                </div>
-                <div>
-                  <label className={FIELD_LABEL_CLASS}>Fin (seg)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={youtubeEndSec}
-                    onChange={(e) => setYoutubeEndSec(e.target.value)}
-                    placeholder="Opcional"
-                    className={`${FIELD_INPUT_CLASS} tabular-metrics`}
-                  />
-                </div>
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  URL de foto / imagen demostrativa (opcional)
+                </label>
+                <input
+                  type="url"
+                  value={fallbackMediaUrl}
+                  onChange={(e) => setFallbackMediaUrl(e.target.value)}
+                  placeholder="https://.../foto-ejercicio.jpg"
+                  className={FIELD_INPUT_CLASS}
+                />
               </div>
+
+              {youtubeUrl.trim() && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={FIELD_LABEL_CLASS}>Inicio (seg)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={youtubeStartSec}
+                      onChange={(e) => setYoutubeStartSec(e.target.value)}
+                      placeholder="Opcional"
+                      className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+                    />
+                  </div>
+                  <div>
+                    <label className={FIELD_LABEL_CLASS}>Fin (seg)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={youtubeEndSec}
+                      onChange={(e) => setYoutubeEndSec(e.target.value)}
+                      placeholder="Opcional"
+                      className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+                    />
+                  </div>
+                </div>
+              )}
 
               <YouTubeFacade
                 videoId={liveVideoId}
                 title={name || "Previsualización"}
                 startSec={youtubeStartSec ? Number(youtubeStartSec) : null}
                 endSec={youtubeEndSec ? Number(youtubeEndSec) : null}
-                fallbackMediaUrl={editing?.fallbackMediaUrl}
+                fallbackMediaUrl={fallbackMediaUrl.trim() || null}
               />
             </FormSection>
 
@@ -799,9 +822,7 @@ export default function CoachExerciseLibraryPage() {
 
         {/* Visual Card Grid with inline previews */}
         {loading ? (
-          <div className="rounded-2xl border border-border bg-card p-10 text-center text-xs uppercase tracking-widest text-muted-foreground">
-            Cargando biblioteca...
-          </div>
+          <ExerciseGridSkeleton count={6} />
         ) : items.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-10 text-center space-y-2">
             <p className="text-sm text-muted-foreground">
@@ -848,14 +869,7 @@ export default function CoachExerciseLibraryPage() {
                         )}
                       </>
                     ) : (
-                      <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center">
-                        <span className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-                          {CATEGORY_LABELS[ex.category]}
-                        </span>
-                        <span className="text-xs text-muted-foreground/70 mt-1">
-                          Sin video · Agregar YouTube
-                        </span>
-                      </div>
+                      <BrandMediaPlaceholder />
                     )}
                   </button>
 

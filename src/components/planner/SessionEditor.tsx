@@ -8,13 +8,21 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from "lucide-react";
+import { BrandMediaPlaceholder } from "@/components/media/YouTubeFacade";
 import { Button } from "@/components/ui/button";
 import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
-import type { ExerciseDoc } from "@/types/exercise";
+import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
+import {
+  CATEGORY_LABELS,
+  EQUIPMENT_LABELS,
+  MUSCLE_LABELS,
+  type ExerciseDoc,
+  type MuscleGroup,
+} from "@/types/exercise";
 import {
   BLOCK_FORMAT_LABELS,
   createEmptyPhases,
@@ -83,27 +91,57 @@ function DraggableLibraryExercise({
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
     : undefined;
 
+  const thumbUrl = exercise.youtubeVideoId
+    ? getYouTubeThumbnailUrl(exercise.youtubeVideoId)
+    : exercise.fallbackMediaUrl;
+  const equipLabel = (exercise.equipment ?? [])
+    .slice(0, 2)
+    .map((eq) => EQUIPMENT_LABELS[eq] ?? eq)
+    .join(", ");
+
   return (
     <div
       ref={setNodeRef}
       style={style}
-      className={`flex items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-2.5 py-2 text-xs ${
+      className={`flex items-center justify-between gap-2 rounded-xl border border-border bg-secondary/35 p-2 text-xs hover:border-brand-accent/40 transition-colors ${
         isDragging ? "opacity-50 z-50 shadow-lg" : ""
       }`}
     >
       <div
         {...listeners}
         {...attributes}
-        className="flex items-center gap-2 min-w-0 flex-1 cursor-grab active:cursor-grabbing"
+        className="flex items-center gap-2.5 min-w-0 flex-1 cursor-grab active:cursor-grabbing"
       >
         <GripVertical className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-        <span className="truncate font-medium">{exercise.name}</span>
+        <div className="w-12 aspect-video rounded-md overflow-hidden border border-border bg-secondary shrink-0">
+          {thumbUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={thumbUrl}
+              alt={exercise.name}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <BrandMediaPlaceholder compact />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-semibold text-foreground leading-tight">
+            {exercise.name}
+          </div>
+          <div className="truncate text-[11px] text-muted-foreground mt-0.5">
+            {MUSCLE_LABELS[exercise.primaryMuscle] ?? exercise.primaryMuscle}
+            {equipLabel ? ` · ${equipLabel}` : ""}
+            {exercise.category ? ` · ${CATEGORY_LABELS[exercise.category]}` : ""}
+          </div>
+        </div>
       </div>
       <button
         type="button"
         onClick={onQuickAdd}
         title="Agregar al bloque seleccionado"
-        className="shrink-0 text-brand-accent hover:underline font-semibold px-1"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-card text-brand-accent hover:bg-brand-accent hover:text-brand-accent-fg font-bold shrink-0 transition-colors"
       >
         +
       </button>
@@ -227,19 +265,38 @@ export function SessionEditor({
     null
   );
   const [libSearch, setLibSearch] = useState("");
+  const [libMuscle, setLibMuscle] = useState<MuscleGroup | "">("");
+  const [libPage, setLibPage] = useState(1);
   const [saving, setSaving] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
 
-  const filteredExercises = exercises
-    .filter((ex) => {
-      if (!libSearch.trim()) return true;
-      const q = libSearch.trim().toLowerCase();
-      return (
-        ex.name.toLowerCase().includes(q) ||
-        ex.aliases.some((a) => a.toLowerCase().includes(q))
-      );
-    })
-    .slice(0, 30);
+  const filteredExercises = exercises.filter((ex) => {
+    if (libMuscle && ex.primaryMuscle !== libMuscle) return false;
+    if (!libSearch.trim()) return true;
+    const q = libSearch.trim().toLowerCase();
+    const muscleText = (MUSCLE_LABELS[ex.primaryMuscle] ?? "").toLowerCase();
+    const equipText = (ex.equipment ?? [])
+      .map((eq) => EQUIPMENT_LABELS[eq] ?? eq)
+      .join(" ")
+      .toLowerCase();
+    return (
+      ex.name.toLowerCase().includes(q) ||
+      ex.aliases.some((a) => a.toLowerCase().includes(q)) ||
+      muscleText.includes(q) ||
+      equipText.includes(q)
+    );
+  });
+
+  const LIB_PAGE_SIZE = 8;
+  const libTotalPages = Math.max(
+    1,
+    Math.ceil(filteredExercises.length / LIB_PAGE_SIZE)
+  );
+  const safeLibPage = Math.min(libPage, libTotalPages);
+  const paginatedExercises = filteredExercises.slice(
+    (safeLibPage - 1) * LIB_PAGE_SIZE,
+    safeLibPage * LIB_PAGE_SIZE
+  );
 
   function addItemToBlock(blockId: string, item: SessionItem) {
     setPhases((prev) =>
@@ -1210,32 +1267,98 @@ export function SessionEditor({
               ))}
             </div>
 
-            {/* Right Sidebar: Draggable Exercises + Draggable Tactical Boards */}
+            {/* Right Sidebar: Draggable Exercises (Rich Detail + Paginated) + Tactical Boards */}
             <div className="xl:col-span-4 space-y-4">
               <div className="rounded-2xl border border-border bg-card p-4 space-y-3 sticky top-4">
-                <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                  Ejercicios (arrastrar o pulsar +)
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                    Ejercicios ({filteredExercises.length})
+                  </span>
+                  <span className="text-[11px] text-muted-foreground tabular-metrics">
+                    Pág {safeLibPage}/{libTotalPages}
+                  </span>
                 </div>
-                <input
-                  type="search"
-                  value={libSearch}
-                  onChange={(e) => setLibSearch(e.target.value)}
-                  placeholder="Filtrar ejercicios..."
-                  className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-1.5 text-xs"
-                />
-                <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
-                  {filteredExercises.map((ex) => (
-                    <DraggableLibraryExercise
-                      key={ex.id}
-                      exercise={ex}
-                      onQuickAdd={() => {
-                        if (activeBlockId) {
-                          addItemToBlock(activeBlockId, buildExerciseItem(ex));
-                        }
-                      }}
-                    />
-                  ))}
+
+                <div className="space-y-2">
+                  <input
+                    type="search"
+                    value={libSearch}
+                    onChange={(e) => {
+                      setLibSearch(e.target.value);
+                      setLibPage(1);
+                    }}
+                    placeholder="Buscar por nombre, músculo o elemento..."
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-brand-accent/25"
+                  />
+                  <select
+                    value={libMuscle}
+                    onChange={(e) => {
+                      setLibMuscle(e.target.value as MuscleGroup | "");
+                      setLibPage(1);
+                    }}
+                    className="w-full rounded-xl border border-input bg-secondary/60 px-3 py-1.5 text-xs"
+                  >
+                    <option value="">Todos los grupos musculares</option>
+                    {Object.entries(MUSCLE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+
+                {paginatedExercises.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">
+                    Sin coincidencias. Probá otro término o quitá el filtro.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {paginatedExercises.map((ex) => (
+                      <DraggableLibraryExercise
+                        key={ex.id}
+                        exercise={ex}
+                        onQuickAdd={() => {
+                          if (activeBlockId) {
+                            addItemToBlock(
+                              activeBlockId,
+                              buildExerciseItem(ex)
+                            );
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {libTotalPages > 1 && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={safeLibPage <= 1}
+                      onClick={() => setLibPage((p) => Math.max(1, p - 1))}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Anterior
+                    </Button>
+                    <span className="text-[11px] text-muted-foreground tabular-metrics">
+                      {safeLibPage} de {libTotalPages}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={safeLibPage >= libTotalPages}
+                      onClick={() =>
+                        setLibPage((p) => Math.min(libTotalPages, p + 1))
+                      }
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Siguiente
+                    </Button>
+                  </div>
+                )}
 
                 {tacticalBoards.length > 0 && (
                   <div className="pt-3 border-t border-border space-y-2">

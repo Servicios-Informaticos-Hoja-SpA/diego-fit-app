@@ -7,6 +7,8 @@ import {
 } from "@/lib/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const createTodoSchema = z.object({
   text: z
     .string()
@@ -15,15 +17,23 @@ const createTodoSchema = z.object({
     .max(240, "Máximo 240 caracteres."),
 });
 
+const patchTodoSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+  completed: z.boolean(),
+});
+
 export interface CoachTodoItem {
   id: string;
   text: string;
+  completed: boolean;
+  completedAt: string | null;
   createdAt: string;
 }
 
 /**
  * GET /api/coach/todos
- * Returns the authenticated coach/master's active pending tasks.
+ * Returns active pending tasks + tasks completed within the last 24 hours.
+ * Automatically purges completed tasks older than 24 hours.
  */
 export async function GET(request: Request) {
   try {
@@ -31,20 +41,55 @@ export async function GET(request: Request) {
     requireRole(auth, ["master", "coach"]);
 
     const db = getAdminDb();
-    const snap = await db
+    const colRef = db
       .collection("users")
       .doc(auth.uid)
-      .collection("coachTodos")
-      .get();
+      .collection("coachTodos");
+    const snap = await colRef.get();
 
-    const items: CoachTodoItem[] = snap.docs
-      .map((d) => ({
+    const nowMs = Date.now();
+    const expiredIds: string[] = [];
+    const items: CoachTodoItem[] = [];
+
+    for (const d of snap.docs) {
+      const data = d.data();
+      const text = String(data.text || "");
+      if (!text) continue;
+      const completed = Boolean(data.completed);
+      const completedAt =
+        typeof data.completedAt === "string" ? data.completedAt : null;
+
+      if (completed && completedAt) {
+        const doneMs = Date.parse(completedAt);
+        if (Number.isFinite(doneMs) && nowMs - doneMs >= DAY_MS) {
+          expiredIds.push(d.id);
+          continue;
+        }
+      }
+
+      items.push({
         id: d.id,
-        text: String(d.data().text || ""),
-        createdAt: String(d.data().createdAt || ""),
-      }))
-      .filter((t) => Boolean(t.text))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        text,
+        completed,
+        completedAt,
+        createdAt: String(data.createdAt || ""),
+      });
+    }
+
+    // Lazily delete expired (>24h completed) todos in background
+    if (expiredIds.length > 0) {
+      const batch = db.batch();
+      for (const id of expiredIds) {
+        batch.delete(colRef.doc(id));
+      }
+      await batch.commit();
+    }
+
+    // Pending first (newest first), then completed (most recently completed first)
+    items.sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
 
     return NextResponse.json({ items });
   } catch (error) {
@@ -80,6 +125,8 @@ export async function POST(request: Request) {
     const item: CoachTodoItem = {
       id: ref.id,
       text: parsed.data.text,
+      completed: false,
+      completedAt: null,
       createdAt: new Date().toISOString(),
     };
 
@@ -91,8 +138,43 @@ export async function POST(request: Request) {
 }
 
 /**
+ * PATCH /api/coach/todos
+ * Marks a task as completed (auto-expires after 24h) or pending again.
+ */
+export async function PATCH(request: Request) {
+  try {
+    const auth = await verifyServerAuth(request);
+    requireRole(auth, ["master", "coach"]);
+
+    const body = await request.json();
+    const parsed = patchTodoSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Datos inválidos." },
+        { status: 400 }
+      );
+    }
+
+    const { id, completed } = parsed.data;
+    const completedAt = completed ? new Date().toISOString() : null;
+
+    const db = getAdminDb();
+    await db
+      .collection("users")
+      .doc(auth.uid)
+      .collection("coachTodos")
+      .doc(id)
+      .update({ completed, completedAt });
+
+    return NextResponse.json({ id, completed, completedAt });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+/**
  * DELETE /api/coach/todos?id=<todoId>
- * Permanently removes a task (used for both Complete and Delete — no history kept).
+ * Permanently removes a task immediately.
  */
 export async function DELETE(request: Request) {
   try {
