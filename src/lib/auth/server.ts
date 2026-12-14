@@ -42,7 +42,25 @@ export async function verifyServerAuth(
   let decoded;
   try {
     decoded = await adminAuth.verifyIdToken(token, true);
-  } catch {
+  } catch (err: unknown) {
+    const errCode =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: string }).code)
+        : "";
+    console.error("[verifyIdToken error]", errCode, err);
+
+    if (
+      errCode.startsWith("app/") ||
+      errCode === "EAI_AGAIN" ||
+      errCode === "ENOTFOUND"
+    ) {
+      throw new ApiAuthError(
+        `Error de configuración de servidor Firebase Admin (${errCode || "CREDENTIAL_ERROR"}).`,
+        500,
+        "ADMIN_SDK_ERROR"
+      );
+    }
+
     throw new ApiAuthError(
       "Sesión inválida, expirada o revocada.",
       401,

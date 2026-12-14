@@ -5,19 +5,40 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore";
 function cleanEnvValue(val: string | undefined): string {
   if (!val) return "";
   let trimmed = val.trim();
-  if (
+  while (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
     (trimmed.startsWith("'") && trimmed.endsWith("'"))
   ) {
-    trimmed = trimmed.slice(1, -1);
+    trimmed = trimmed.slice(1, -1).trim();
   }
   return trimmed;
+}
+
+function normalizePrivateKey(raw: string): string {
+  let key = cleanEnvValue(raw)
+    .replace(/\\\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+
+  // If newlines inside the PEM body were flattened into spaces on paste, reconstruct valid PEM
+  const beginHeader = "-----BEGIN PRIVATE KEY-----";
+  const endHeader = "-----END PRIVATE KEY-----";
+  if (key.includes(beginHeader) && key.includes(endHeader)) {
+    const startIdx = key.indexOf(beginHeader) + beginHeader.length;
+    const endIdx = key.indexOf(endHeader);
+    const body = key.slice(startIdx, endIdx).replace(/\s+/g, "");
+    const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? body;
+    key = `${beginHeader}\n${wrapped}\n${endHeader}\n`;
+  }
+
+  return key;
 }
 
 function getAdminCredentials() {
   const projectId = cleanEnvValue(process.env.FIREBASE_ADMIN_PROJECT_ID);
   const clientEmail = cleanEnvValue(process.env.FIREBASE_ADMIN_CLIENT_EMAIL);
-  const rawPrivateKey = cleanEnvValue(process.env.FIREBASE_ADMIN_PRIVATE_KEY);
+  const rawPrivateKey = process.env.FIREBASE_ADMIN_PRIVATE_KEY;
 
   if (!projectId || !clientEmail || !rawPrivateKey) {
     throw new Error(
@@ -28,10 +49,7 @@ function getAdminCredentials() {
   return {
     projectId,
     clientEmail,
-    privateKey: rawPrivateKey
-      .replace(/\\\\n/g, "\n")
-      .replace(/\\n/g, "\n")
-      .replace(/\r\n/g, "\n"),
+    privateKey: normalizePrivateKey(rawPrivateKey),
   };
 }
 
