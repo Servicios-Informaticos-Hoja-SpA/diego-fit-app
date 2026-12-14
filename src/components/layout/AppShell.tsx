@@ -184,8 +184,11 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
-      <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b border-border bg-background/90 backdrop-blur-md">
+      {/* Mobile Top Header (with iOS/Android PWA safe-area top padding) */}
+      <header
+        className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 pb-3 border-b border-border bg-background/95 backdrop-blur-md"
+        style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}
+      >
         <BrandLogo
           brandName={brand.brandName}
           logoUrl={brand.logoUrl}

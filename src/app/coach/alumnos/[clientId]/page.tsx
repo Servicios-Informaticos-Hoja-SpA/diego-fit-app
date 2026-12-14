@@ -296,15 +296,46 @@ function CoachClientPlannerContent() {
           );
         }
 
+        let loadedExercises: ExerciseDoc[] = [];
         const token = await getIdToken();
         if (token && !cancelled) {
-          const exRes = await fetch("/api/exercises/search?limit=48", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (exRes.ok && !cancelled) {
-            const exData = await exRes.json();
-            setExercises(exData.items ?? []);
+          try {
+            const exRes = await fetch("/api/exercises/search?limit=48", {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (exRes.ok && !cancelled) {
+              const exData = await exRes.json();
+              loadedExercises = exData.items ?? [];
+            }
+          } catch {
+            // Fall through to direct Firestore fallback
           }
+        }
+        if (loadedExercises.length === 0 && !cancelled) {
+          const [globalExSnap, ownExSnap] = await Promise.all([
+            getDocs(
+              query(collection(db, "exercises"), where("scope", "==", "global"))
+            ),
+            getDocs(
+              query(
+                collection(db, "exercises"),
+                where("ownerCoachId", "==", profile!.uid)
+              )
+            ),
+          ]);
+          const exMap = new Map<string, ExerciseDoc>();
+          for (const snap of [globalExSnap, ownExSnap]) {
+            for (const d of snap.docs) {
+              const raw = d.data() as Omit<ExerciseDoc, "id">;
+              if (!raw.archived) exMap.set(d.id, { ...raw, id: d.id });
+            }
+          }
+          loadedExercises = Array.from(exMap.values()).sort((a, b) =>
+            a.name.localeCompare(b.name, "es")
+          );
+        }
+        if (!cancelled) {
+          setExercises(loadedExercises);
         }
       } catch {
         // Ignore transient permission errors during auth/role transitions
@@ -1923,12 +1954,22 @@ function CoachClientPlannerContent() {
 
         {/* Session Preview Modal (View full day with thumbnails & tactical boards without editing) */}
         {previewSession && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-5 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
-                <div>
-                  <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-muted-foreground">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 px-4 sm:px-6 backdrop-blur-sm"
+            style={{
+              paddingTop: "calc(env(safe-area-inset-top) + 1rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+            }}
+            onClick={() => setPreviewSession(null)}
+          >
+            <div
+              className="w-full max-w-2xl rounded-2xl border border-border bg-card max-h-full flex flex-col overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-border p-4 sm:p-6 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs uppercase tracking-widest text-muted-foreground">
+                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent shrink-0" />
                     <span>{previewSession.date}</span>
                     {previewSession.estimatedMinutes && (
                       <span>· {previewSession.estimatedMinutes} min</span>
@@ -1937,11 +1978,11 @@ function CoachClientPlannerContent() {
                       <span>· {previewSession.focusTags.join(", ")}</span>
                     )}
                   </div>
-                  <h2 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+                  <h2 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight mt-1 break-words">
                     {previewSession.title}
                   </h2>
                   {previewSession.coachNotes && (
-                    <p className="text-sm text-muted-foreground mt-1.5">
+                    <p className="text-xs sm:text-sm text-muted-foreground mt-1.5">
                       {previewSession.coachNotes}
                     </p>
                   )}
@@ -1974,6 +2015,7 @@ function CoachClientPlannerContent() {
                 </div>
               </div>
 
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 space-y-5">
               {previewSession.type === "rest" ? (
                 <p className="text-sm text-muted-foreground">
                   Día de descanso programado.
@@ -1994,9 +2036,9 @@ function CoachClientPlannerContent() {
                         {nonEmptyBlocks.map((blk) => (
                           <div
                             key={blk.id}
-                            className="rounded-xl border border-border bg-secondary/20 p-4 space-y-3"
+                            className="rounded-xl border border-border bg-secondary/20 p-3.5 sm:p-4 space-y-3"
                           >
-                            <div className="flex items-baseline justify-between border-b border-border pb-2">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
                               <span className="text-xs font-bold uppercase tracking-wider">
                                 {blk.name}
                               </span>
@@ -2107,6 +2149,7 @@ function CoachClientPlannerContent() {
                   })}
                 </div>
               )}
+              </div>
             </div>
           </div>
         )}

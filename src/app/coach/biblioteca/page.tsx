@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { Play } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { YouTubeFacade } from "@/components/media/YouTubeFacade";
 import { Button } from "@/components/ui/button";
+import { getFirebaseDb } from "@/lib/firebase/client";
 import {
   extractYouTubeVideoId,
   getYouTubeThumbnailUrl,
@@ -89,28 +91,115 @@ export default function CoachExerciseLibraryPage() {
   }, []);
 
   const executeSearch = useCallback(
-    async (includeExternal = false) => {
-      const token = await getIdToken();
-      if (!token) return null;
+    async (includeExternal = false): Promise<SearchResponse | null> => {
+      if (!profile) return null;
 
-      const params = new URLSearchParams({
-        scope: scopeFilter,
-        page: String(page),
-        limit: "12",
-      });
-      if (q.trim()) params.set("q", q.trim());
-      if (muscle) params.set("muscle", muscle);
-      if (equipment) params.set("equipment", equipment);
-      if (metricType) params.set("metricType", metricType);
-      if (includeExternal) params.set("includeExternal", "true");
+      try {
+        const token = await getIdToken();
+        if (token) {
+          const params = new URLSearchParams({
+            scope: scopeFilter,
+            page: String(page),
+            limit: "12",
+          });
+          if (q.trim()) params.set("q", q.trim());
+          if (muscle) params.set("muscle", muscle);
+          if (equipment) params.set("equipment", equipment);
+          if (metricType) params.set("metricType", metricType);
+          if (includeExternal) params.set("includeExternal", "true");
 
-      const res = await fetch(`/api/exercises/search?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) return null;
-      return (await res.json()) as SearchResponse;
+          const res = await fetch(
+            `/api/exercises/search?${params.toString()}`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+            }
+          );
+          if (res.ok) {
+            return (await res.json()) as SearchResponse;
+          }
+        }
+      } catch {
+        // Fall through to direct Firestore client query below
+      }
+
+      // Direct Firestore fallback (always works with published firestore.rules)
+      try {
+        const db = getFirebaseDb();
+        const queries = [];
+        if (scopeFilter === "all" || scopeFilter === "global") {
+          queries.push(
+            getDocs(
+              query(collection(db, "exercises"), where("scope", "==", "global"))
+            )
+          );
+        }
+        if (scopeFilter === "all" || scopeFilter === "personal") {
+          queries.push(
+            getDocs(
+              query(
+                collection(db, "exercises"),
+                where("ownerCoachId", "==", profile.uid)
+              )
+            )
+          );
+        }
+
+        const snaps = await Promise.all(queries);
+        const byId = new Map<string, ExerciseDoc>();
+        for (const snap of snaps) {
+          for (const d of snap.docs) {
+            const raw = d.data() as Omit<ExerciseDoc, "id">;
+            if (raw.archived) continue;
+            if (scopeFilter === "personal" && raw.scope !== "personal") continue;
+            byId.set(d.id, { ...raw, id: d.id });
+          }
+        }
+
+        const qLower = q.trim().toLowerCase();
+        const filtered = Array.from(byId.values()).filter((ex) => {
+          if (muscle && ex.primaryMuscle !== muscle) return false;
+          if (equipment && !ex.equipment.includes(equipment)) return false;
+          if (metricType && ex.defaultMetricType !== metricType) return false;
+          if (qLower) {
+            const hay = [ex.name, ...(ex.aliases ?? []), ex.instructions]
+              .join(" ")
+              .toLowerCase();
+            if (!hay.includes(qLower)) return false;
+          }
+          return true;
+        });
+
+        filtered.sort((a, b) => {
+          const aHasMedia = Boolean(a.youtubeVideoId || a.fallbackMediaUrl)
+            ? 1
+            : 0;
+          const bHasMedia = Boolean(b.youtubeVideoId || b.fallbackMediaUrl)
+            ? 1
+            : 0;
+          if (aHasMedia !== bHasMedia) return bHasMedia - aHasMedia;
+          return a.name.localeCompare(b.name, "es");
+        });
+
+        const limit = 12;
+        const totalItems = filtered.length;
+        const pages = Math.max(1, Math.ceil(totalItems / limit));
+        const safePage = Math.min(page, pages);
+        const start = (safePage - 1) * limit;
+
+        return {
+          items: filtered.slice(start, start + limit),
+          total: totalItems,
+          page: safePage,
+          limit,
+          totalPages: pages,
+          newlyImportedCount: 0,
+          externalApiConfigured: false,
+        };
+      } catch {
+        return null;
+      }
     },
-    [getIdToken, scopeFilter, page, q, muscle, equipment, metricType]
+    [profile, getIdToken, scopeFilter, page, q, muscle, equipment, metricType]
   );
 
   useEffect(() => {
@@ -873,8 +962,18 @@ export default function CoachExerciseLibraryPage() {
 
         {/* Detail / Video Modal */}
         {previewExercise && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 px-4 sm:px-6 backdrop-blur-sm"
+            style={{
+              paddingTop: "calc(env(safe-area-inset-top) + 1rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+            }}
+            onClick={() => setPreviewExercise(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 sm:p-6 pb-8 space-y-4 max-h-full overflow-y-auto shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="text-xs uppercase tracking-widest text-muted-foreground">

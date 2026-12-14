@@ -1426,7 +1426,13 @@ export function TacticalBoardCanvas({
 
       {/* Fullscreen Presentation Modal (ideal for showing plays on mobile/tablet at the pitch) */}
       {!editable && isFullscreen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur-md p-3 sm:p-6 overflow-y-auto">
+        <div
+          className="fixed inset-0 z-[60] flex flex-col bg-background/95 backdrop-blur-md px-3 sm:px-6 overflow-y-auto"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)",
+            paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+          }}
+        >
           <div className="max-w-5xl w-full mx-auto flex-1 flex flex-col justify-center space-y-4">
             <div className="flex items-center justify-between gap-4">
               <div>

@@ -642,19 +642,31 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
-      {/* Calm Minimal Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md px-4 py-3">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+      {/* Calm Minimal Top Bar (with PWA safe-area top padding) */}
+      <header
+        className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md px-4 pb-3"
+        style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}
+      >
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {mode === "coach" && (
                 <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await releaseLock();
+                      router.back();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-semibold text-foreground hover:bg-secondary shrink-0"
+                  >
+                    ← Salir
+                  </button>
                   <span className="h-2 w-2 rounded-full bg-brand-accent shrink-0" />
                   <span className="truncate">
-                    En vivo ·{" "}
                     {clientDoc
                       ? `${clientDoc.firstName} ${clientDoc.lastName}`
-                      : "Alumno"}
+                      : "En vivo"}
                   </span>
                 </>
               )}
@@ -665,25 +677,25 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                     await releaseLock();
                     router.push("/hoy");
                   }}
-                  className="hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-secondary shrink-0"
                 >
-                  ← Volver a Hoy
+                  ← Salir
                 </button>
               )}
               {isOffline && (
-                <span className="inline-flex items-center gap-1 text-destructive">
+                <span className="inline-flex items-center gap-1 text-destructive shrink-0">
                   <WifiOff className="h-3.5 w-3.5" /> Offline
                 </span>
               )}
             </div>
             {mode === "coach" && stage === "active" && (
-              <div className="text-xs text-muted-foreground">
+              <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
                 Perfil del alumno bloqueado (sin colisión)
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {stage === "active" && (
               <span className="text-sm font-bold tabular-metrics">
                 {formatClock(elapsedSec)}
@@ -693,22 +705,9 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
               <Button
                 size="sm"
                 onClick={() => setStage("review")}
-                className="rounded-full text-xs font-bold uppercase tracking-wider h-8 px-4"
+                className="rounded-full text-xs font-bold uppercase tracking-wider h-8 px-3.5 whitespace-nowrap"
               >
                 Revisar y cerrar
-              </Button>
-            )}
-            {stage !== "active" && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={async () => {
-                  await releaseLock();
-                  router.back();
-                }}
-                className="text-xs h-8"
-              >
-                Salir
               </Button>
             )}
           </div>
@@ -716,7 +715,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-3xl w-full mx-auto p-4 sm:p-6 pb-32 space-y-5">
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 pt-5 pb-36 space-y-5">
         {lockBlockedMessage && (
           <div className="rounded-2xl border border-border bg-card p-6 space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-brand-accent">
@@ -741,19 +740,19 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
 
         {/* STAGE 1: PREVIEW */}
         {!lockBlockedMessage && stage === "preview" && (
-          <div className="space-y-6">
+          <div className="space-y-6 pb-6">
             <div className="space-y-2 border-b border-border pb-5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-brand-accent">
-                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-                {session.date}
-                {session.estimatedMinutes
-                  ? ` · ${session.estimatedMinutes} min`
-                  : ""}
-                {session.focusTags.length > 0
-                  ? ` · ${session.focusTags.join(", ")}`
-                  : ""}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold uppercase tracking-widest text-brand-accent">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent shrink-0" />
+                <span>{session.date}</span>
+                {session.estimatedMinutes ? (
+                  <span>· {session.estimatedMinutes} min</span>
+                ) : null}
+                {session.focusTags.length > 0 ? (
+                  <span>· {session.focusTags.join(", ")}</span>
+                ) : null}
               </div>
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight leading-none">
+              <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight leading-none break-words">
                 {session.title}
               </h1>
               {session.coachNotes && (
@@ -778,7 +777,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                         key={blk.id}
                         className="rounded-2xl border border-border bg-card p-4 space-y-2"
                       >
-                        <div className="flex items-baseline justify-between border-b border-border pb-2">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
                           <span className="text-xs font-bold uppercase tracking-wider">
                             {blk.name}
                           </span>

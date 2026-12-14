@@ -91,20 +91,20 @@ export default function CoachDashboardPage() {
           setTodos(tData.items ?? []);
         }
 
+        let loadedRecentExercises: ExerciseDoc[] = [];
         if (exercisesRes.ok && !cancelled) {
           const exData = (await exercisesRes.json()) as {
             items?: ExerciseDoc[];
           };
-          const sortedEx = [...(exData.items ?? [])]
+          loadedRecentExercises = [...(exData.items ?? [])]
             .sort((a, b) => {
-              // Prioritize coach's own created exercises, then newest createdAt
               const aPersonal = a.ownerCoachId === profile!.uid ? 1 : 0;
               const bPersonal = b.ownerCoachId === profile!.uid ? 1 : 0;
               if (aPersonal !== bPersonal) return bPersonal - aPersonal;
               return (b.createdAt || "").localeCompare(a.createdAt || "");
             })
             .slice(0, 5);
-          setRecentExercises(sortedEx);
+          setRecentExercises(loadedRecentExercises);
         }
 
         // 2. Firestore collections owned by this coach (individually guarded)
@@ -112,37 +112,61 @@ export default function CoachDashboardPage() {
         const todayIso = getSantiagoTodayIso();
         const nextWeekStart = shiftWeek(getWeekStartMonday(todayIso), 1);
 
-        const [sessionsResult, logsResult, boardsResult, clientsFallbackResult] =
-          await Promise.allSettled([
-            getDocs(
-              query(
-                collection(db, "scheduledSessions"),
-                where("coachId", "==", profile!.uid)
-              )
-            ),
-            getDocs(
-              query(
-                collection(db, "workoutLogs"),
-                where("coachId", "==", profile!.uid)
-              )
-            ),
-            getDocs(
-              query(
-                collection(db, "tacticalBoards"),
-                where("coachId", "==", profile!.uid)
-              )
-            ),
-            ownClients.length === 0
-              ? getDocs(
-                  query(
-                    collection(db, "users"),
-                    where("coachId", "==", profile!.uid)
-                  )
+        const [
+          sessionsResult,
+          logsResult,
+          boardsResult,
+          clientsFallbackResult,
+          exercisesFallbackResult,
+        ] = await Promise.allSettled([
+          getDocs(
+            query(
+              collection(db, "scheduledSessions"),
+              where("coachId", "==", profile!.uid)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, "workoutLogs"),
+              where("coachId", "==", profile!.uid)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, "tacticalBoards"),
+              where("coachId", "==", profile!.uid)
+            )
+          ),
+          ownClients.length === 0
+            ? getDocs(
+                query(
+                  collection(db, "users"),
+                  where("coachId", "==", profile!.uid)
                 )
-              : Promise.resolve(null),
-          ]);
+              )
+            : Promise.resolve(null),
+          loadedRecentExercises.length === 0
+            ? getDocs(
+                query(collection(db, "exercises"), where("scope", "==", "global"))
+              )
+            : Promise.resolve(null),
+        ]);
 
         if (!cancelled) {
+          if (
+            loadedRecentExercises.length === 0 &&
+            exercisesFallbackResult.status === "fulfilled" &&
+            exercisesFallbackResult.value
+          ) {
+            const fbEx = exercisesFallbackResult.value.docs
+              .map((d) => ({ ...(d.data() as ExerciseDoc), id: d.id }))
+              .filter((e) => !e.archived)
+              .sort((a, b) =>
+                (b.createdAt || "").localeCompare(a.createdAt || "")
+              )
+              .slice(0, 5);
+            setRecentExercises(fbEx);
+          }
           if (
             ownClients.length === 0 &&
             clientsFallbackResult.status === "fulfilled" &&
