@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
+import { Check, Copy, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -25,10 +26,12 @@ import type { PaginatedUsersResponse, PaymentPlanType, UserDoc } from "@/types/u
 
 interface GeneratedCredentials {
   uid?: string;
+  fullName?: string;
   email: string;
   mode: "temp_password" | "reset_link";
   temporaryPassword: string | null;
   resetLink: string | null;
+  isNewClient?: boolean;
 }
 
 export default function CoachClientsPage() {
@@ -50,6 +53,9 @@ export default function CoachClientsPage() {
   const [createdCreds, setCreatedCreds] = useState<GeneratedCredentials | null>(
     null
   );
+  const [resettingUid, setResettingUid] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<"pass" | "msg" | null>(null);
 
   // Form fields
   const [firstName, setFirstName] = useState("");
@@ -320,10 +326,12 @@ export default function CoachClientsPage() {
 
       setCreatedCreds({
         uid: payload.user.uid,
+        fullName: `${payload.user.firstName} ${payload.user.lastName}`.trim(),
         email: payload.user.email,
         mode: payload.credentials.mode,
         temporaryPassword: payload.credentials.temporaryPassword,
         resetLink: payload.credentials.resetLink,
+        isNewClient: true,
       });
 
       setFirstName("");
@@ -360,24 +368,65 @@ export default function CoachClientsPage() {
     client: UserDoc,
     mode: "temp_password" | "reset_link"
   ) {
-    const token = await getIdToken();
-    if (!token) return;
-    const res = await fetch(`/api/admin/users/${client.uid}/reset-password`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ mode }),
-    });
-    if (res.ok) {
+    setActionError(null);
+    setResettingUid(client.uid);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        setActionError("Sesión expirada. Volvé a iniciar sesión.");
+        return;
+      }
+      const res = await fetch(`/api/admin/users/${client.uid}/reset-password`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ mode }),
+      });
       const payload = await res.json();
+      if (!res.ok) {
+        setActionError(
+          payload.error || "No se pudo generar la nueva contraseña."
+        );
+        return;
+      }
+      setCopiedKey(null);
       setCreatedCreds({
+        uid: client.uid,
+        fullName: `${client.firstName} ${client.lastName}`.trim(),
         email: client.email,
         mode: payload.mode,
         temporaryPassword: payload.temporaryPassword,
         resetLink: payload.resetLink,
+        isNewClient: false,
       });
+    } catch {
+      setActionError("Error de conexión al generar la nueva contraseña.");
+    } finally {
+      setResettingUid(null);
+    }
+  }
+
+  async function copyCredsText(kind: "pass" | "msg") {
+    if (!createdCreds || typeof window === "undefined") return;
+    const loginSlug = profile?.branding?.loginSlug || profile?.uid || "";
+    const loginUrl = loginSlug
+      ? `${window.location.origin}/login/${loginSlug}`
+      : `${window.location.origin}/login`;
+    const text =
+      kind === "pass"
+        ? createdCreds.temporaryPassword || createdCreds.resetLink || ""
+        : createdCreds.temporaryPassword
+        ? `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, acá tenés tus datos de acceso:\n\nPortal: ${loginUrl}\nEmail: ${createdCreds.email}\nClave temporal: ${createdCreds.temporaryPassword}\n\nAl ingresar te va a pedir crear tu contraseña personal.`
+        : `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, usá este enlace para definir tu contraseña:\n${createdCreds.resetLink}`;
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(kind);
+      window.setTimeout(() => setCopiedKey(null), 2500);
+    } catch {
+      // Fallback: user can still select-all
     }
   }
 
@@ -401,48 +450,139 @@ export default function CoachClientsPage() {
           </Button>
         </div>
 
-        {/* One-time credentials box (shown once, never stored in DB) */}
+        {actionError && (
+          <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive flex items-center justify-between gap-2">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="underline shrink-0"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {/* One-time credentials modal (impossible to miss on mobile/desktop) */}
         {createdCreds && (
-          <div className="rounded-2xl border border-brand-accent-border bg-card p-5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-brand-accent">
-                Credenciales generadas (visibles una sola vez)
-              </span>
-              <button
-                type="button"
-                onClick={() => setCreatedCreds(null)}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Cerrar
-              </button>
-            </div>
-            <div className="text-xs text-muted-foreground">
-              Cuenta: <strong className="text-foreground">{createdCreds.email}</strong>
-            </div>
-            {createdCreds.temporaryPassword && (
-              <div className="text-sm font-mono bg-secondary px-3 py-2 rounded-lg select-all">
-                Clave temporal: {createdCreds.temporaryPassword}
-              </div>
-            )}
-            {createdCreds.resetLink && (
-              <div className="text-xs font-mono bg-secondary px-3 py-2 rounded-lg break-all select-all">
-                {createdCreds.resetLink}
-              </div>
-            )}
-            {createdCreds.uid && (
-              <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">
-                  Siguiente paso opcional: registrar medidas, movilidad (ROM) y
-                  marcas base.
-                </span>
-                <Link
-                  href={`/coach/alumnos/${createdCreds.uid}?tab=assessment&newAssessment=1`}
-                  className="inline-flex h-8 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-4 text-xs font-bold uppercase tracking-wider whitespace-nowrap"
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+            style={{
+              paddingTop: "calc(env(safe-area-inset-top) + 1rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+            }}
+          >
+            <div className="w-full max-w-md rounded-2xl border border-brand-accent-border bg-card p-5 sm:p-6 space-y-4 shadow-2xl">
+              <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+                <div>
+                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
+                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+                    Visible una sola vez
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                    {createdCreds.isNewClient
+                      ? "ALUMNO CREADO"
+                      : "NUEVA CLAVE GENERADA"}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreatedCreds(null)}
+                  aria-label="Cerrar"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
                 >
-                  Realizar evaluación inicial →
-                </Link>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-            )}
+
+              <div className="space-y-1 text-xs">
+                {createdCreds.fullName && (
+                  <div className="font-semibold text-sm text-foreground">
+                    {createdCreds.fullName}
+                  </div>
+                )}
+                <div className="text-muted-foreground">
+                  Email:{" "}
+                  <strong className="text-foreground select-all">
+                    {createdCreds.email}
+                  </strong>
+                </div>
+              </div>
+
+              {createdCreds.temporaryPassword && (
+                <div className="rounded-xl border border-border bg-secondary/60 p-3.5 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    Clave temporal
+                  </div>
+                  <div className="text-lg font-mono font-bold tracking-wider text-brand-accent select-all">
+                    {createdCreds.temporaryPassword}
+                  </div>
+                </div>
+              )}
+
+              {createdCreds.resetLink && (
+                <div className="rounded-xl border border-border bg-secondary/60 p-3 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    Enlace de establecimiento
+                  </div>
+                  <div className="text-xs font-mono break-all select-all">
+                    {createdCreds.resetLink}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => copyCredsText("pass")}
+                  className="rounded-full text-xs font-semibold h-10 gap-1.5"
+                >
+                  {copiedKey === "pass" ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-brand-accent" />
+                      Copiada
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copiar clave
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => copyCredsText("msg")}
+                  className="rounded-full text-xs font-bold uppercase tracking-wider h-10 gap-1.5"
+                >
+                  {copiedKey === "msg" ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      Mensaje copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copiar p/ WhatsApp
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              {createdCreds.isNewClient && createdCreds.uid && (
+                <div className="pt-3 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    Opcional: cargar medidas y ROM inicial.
+                  </span>
+                  <Link
+                    href={`/coach/alumnos/${createdCreds.uid}?tab=assessment&newAssessment=1`}
+                    className="inline-flex h-9 items-center justify-center rounded-full border border-brand-accent/60 px-4 text-xs font-bold uppercase tracking-wider text-brand-accent hover:bg-brand-accent hover:text-brand-accent-fg transition-colors whitespace-nowrap"
+                  >
+                    Evaluación inicial →
+                  </Link>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -823,12 +963,15 @@ export default function CoachClientsPage() {
                         <Button
                           variant="outline"
                           size="sm"
+                          disabled={resettingUid === client.uid}
                           onClick={() =>
                             handleResetPassword(client, "temp_password")
                           }
                           className="text-xs"
                         >
-                          Nueva clave
+                          {resettingUid === client.uid
+                            ? "Generando..."
+                            : "Nueva clave"}
                         </Button>
                         <Button
                           variant="outline"
