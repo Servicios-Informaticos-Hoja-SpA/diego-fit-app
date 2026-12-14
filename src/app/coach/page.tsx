@@ -112,7 +112,7 @@ export default function CoachDashboardPage() {
         const todayIso = getSantiagoTodayIso();
         const nextWeekStart = shiftWeek(getWeekStartMonday(todayIso), 1);
 
-        const [sessionsResult, logsResult, boardsResult] =
+        const [sessionsResult, logsResult, boardsResult, clientsFallbackResult] =
           await Promise.allSettled([
             getDocs(
               query(
@@ -132,9 +132,36 @@ export default function CoachDashboardPage() {
                 where("coachId", "==", profile!.uid)
               )
             ),
+            ownClients.length === 0
+              ? getDocs(
+                  query(
+                    collection(db, "users"),
+                    where("coachId", "==", profile!.uid)
+                  )
+                )
+              : Promise.resolve(null),
           ]);
 
         if (!cancelled) {
+          if (
+            ownClients.length === 0 &&
+            clientsFallbackResult.status === "fulfilled" &&
+            clientsFallbackResult.value
+          ) {
+            ownClients = clientsFallbackResult.value.docs
+              .map((d) => ({ ...(d.data() as UserDoc), uid: d.id }))
+              .filter((u) => u.role === "client");
+            setClients(ownClients);
+            setStats((prev) => ({
+              ...prev,
+              activeClients: ownClients.filter((u) => u.active).length,
+              inactiveClients: ownClients.filter((u) => !u.active).length,
+              remindersEnabled: ownClients.filter(
+                (u) => u.paymentReminder?.enabled
+              ).length,
+            }));
+          }
+
           if (sessionsResult.status === "fulfilled") {
             const allCoachSessions = sessionsResult.value.docs.map((d) => ({
               ...(d.data() as ScheduledSessionDoc),
@@ -263,14 +290,14 @@ export default function CoachDashboardPage() {
           <div className="flex flex-wrap gap-2">
             <Link
               href="/coach/alumnos"
-              className="inline-flex h-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-5 text-xs font-bold uppercase tracking-wider"
+              className="inline-flex h-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-5 text-xs font-bold uppercase tracking-wider whitespace-nowrap"
             >
               Gestionar alumnos
             </Link>
             {profile?.role === "master" && (
               <Link
                 href="/master/entrenadores"
-                className="inline-flex h-10 items-center justify-center rounded-full border border-border bg-card px-5 text-xs font-semibold uppercase tracking-wider hover:bg-secondary"
+                className="inline-flex h-10 items-center justify-center rounded-full border border-border bg-card px-5 text-xs font-semibold uppercase tracking-wider hover:bg-secondary whitespace-nowrap"
               >
                 Entrenadores ({stats.coachesCount})
               </Link>
@@ -280,10 +307,10 @@ export default function CoachDashboardPage() {
 
         {/* Clean Monochrome Editorial Telemetry Strip */}
         <div className="rounded-2xl border border-border bg-card grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border">
-          <div className="p-5">
+          <div className="p-4 sm:p-5">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Alumnos activos
+              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent shrink-0" />
+              <span className="truncate">Alumnos activos</span>
             </div>
             <div className="text-2xl font-black tabular-metrics mt-2">
               {stats.activeClients}
@@ -293,10 +320,10 @@ export default function CoachDashboardPage() {
             </div>
           </div>
 
-          <div className="p-5">
+          <div className="p-4 sm:p-5">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-foreground" />
-              Sesiones hoy
+              <span className="h-1.5 w-1.5 rounded-full bg-foreground shrink-0" />
+              <span className="truncate">Sesiones hoy</span>
             </div>
             <div className="text-2xl font-black tabular-metrics mt-2 whitespace-nowrap">
               {completedToday} / {todaySessions.length}
@@ -306,10 +333,10 @@ export default function CoachDashboardPage() {
             </div>
           </div>
 
-          <div className="p-5">
+          <div className="p-4 sm:p-5">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-              Pend. semana próx.
+              <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground shrink-0" />
+              <span className="truncate">Pend. semana próx.</span>
             </div>
             <div className="text-2xl font-black tabular-metrics mt-2">
               {stats.missingNextWeek}
@@ -319,10 +346,10 @@ export default function CoachDashboardPage() {
             </div>
           </div>
 
-          <div className="p-5">
+          <div className="p-4 sm:p-5">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-complementary" />
-              Recordatorios pago
+              <span className="h-1.5 w-1.5 rounded-full bg-brand-complementary shrink-0" />
+              <span className="truncate">Recordatorios pago</span>
             </div>
             <div className="text-2xl font-black tabular-metrics mt-2">
               {stats.remindersEnabled}
@@ -336,7 +363,7 @@ export default function CoachDashboardPage() {
         {/* Row 1: Today's Sessions & Coach Pending Tasks (No-History To-Do) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 rounded-2xl border border-border bg-card overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-border text-xs font-bold uppercase tracking-widest text-muted-foreground">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-border text-xs font-bold uppercase tracking-widest text-muted-foreground">
               Actividad programada hoy ({todaySessions.length})
             </div>
             {todaySessions.length === 0 ? (
@@ -348,29 +375,29 @@ export default function CoachDashboardPage() {
                 {todaySessions.map((s) => (
                   <div
                     key={s.id}
-                    className="px-5 py-3.5 flex items-center justify-between gap-3"
+                    className="p-4 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div>
-                      <div className="text-sm font-semibold">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate">
                         {clientNameById.get(s.clientId) || "Alumno"}
                       </div>
-                      <div className="text-xs text-muted-foreground">
+                      <div className="text-xs text-muted-foreground truncate">
                         {s.title} ·{" "}
                         {s.status === "completed" ? "Completada" : "Pendiente"}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       {s.type !== "rest" && s.status !== "completed" && (
                         <Link
                           href={`/coach/sesion-en-vivo/${s.id}`}
-                          className="inline-flex h-8 items-center rounded-md bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase"
+                          className="inline-flex h-8 flex-1 sm:flex-initial items-center justify-center rounded-md bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase whitespace-nowrap"
                         >
                           Dirigir en vivo
                         </Link>
                       )}
                       <Link
                         href={`/coach/alumnos/${s.clientId}`}
-                        className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary"
+                        className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary whitespace-nowrap"
                       >
                         Ficha
                       </Link>
@@ -383,7 +410,7 @@ export default function CoachDashboardPage() {
 
           {/* Pending Tasks / Notes (completing deletes permanently) */}
           <div className="lg:col-span-5 rounded-2xl border border-border bg-card overflow-hidden h-fit">
-            <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-border flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
                 Notas de pendientes ({todos.length})
               </span>
@@ -398,13 +425,13 @@ export default function CoachDashboardPage() {
                 onChange={(e) => setNewTodoText(e.target.value)}
                 placeholder="Ej. Ajustar carga a Lucas para lunes..."
                 maxLength={240}
-                className="flex-1 rounded-xl border border-input bg-secondary/50 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+                className="flex-1 min-w-0 rounded-xl border border-input bg-secondary/50 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
               />
               <Button
                 type="submit"
                 size="sm"
                 disabled={savingTodo || !newTodoText.trim()}
-                className="rounded-xl h-8 px-3 text-xs font-bold uppercase gap-1 shrink-0"
+                className="rounded-xl h-8 px-3 text-xs font-bold uppercase gap-1 shrink-0 whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Agregar

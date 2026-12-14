@@ -114,6 +114,7 @@ export default function CoachExerciseLibraryPage() {
   );
 
   useEffect(() => {
+    if (!profile) return;
     let cancelled = false;
     async function load() {
       try {
@@ -137,7 +138,7 @@ export default function CoachExerciseLibraryPage() {
     return () => {
       cancelled = true;
     };
-  }, [executeSearch, reloadTick]);
+  }, [profile, executeSearch, reloadTick]);
 
   async function handleExpandFromApi() {
     setImportNotice(null);

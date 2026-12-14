@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Calendar,
   ClipboardList,
@@ -10,12 +10,14 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  Menu,
   Moon,
   Shield,
   Sun,
   TrendingUp,
   User,
   Users,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -60,6 +62,7 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
   const { mode, toggleMode, brand } = useTheme();
   const pathname = usePathname();
   const router = useRouter();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     if (loading) return;
@@ -213,47 +216,129 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 lg:pl-60 pb-24 lg:pb-8">
+      <main className="flex-1 lg:pl-60 pb-28 lg:pb-8 min-w-0">
         <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">{children}</div>
       </main>
 
-      {/* Mobile Floating Dock */}
-      <nav
-        aria-label="Navegación principal móvil"
-        className="lg:hidden fixed bottom-3 inset-x-4 z-40"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-      >
+      {/* Mobile "Más" Drawer for Coach/Master overflow links */}
+      {!isClient && mobileMenuOpen && (
         <div
-          className="grid rounded-full border border-border bg-card/90 backdrop-blur-md p-1.5 shadow-xl"
-          style={{
-            gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`,
-          }}
+          className="lg:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-xs"
+          onClick={() => setMobileMenuOpen(false)}
         >
-          {navItems.map((item) => {
-            const active =
-              pathname === item.href ||
-              (item.href !== "/coach" &&
-                item.href !== "/hoy" &&
-                pathname.startsWith(item.href));
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-full text-xs font-semibold transition-colors",
-                  active
-                    ? "bg-brand-accent text-brand-accent-fg"
-                    : "text-muted-foreground"
-                )}
+          <div
+            className="fixed bottom-20 inset-x-3 rounded-2xl border border-border bg-card p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                Más secciones
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1 text-muted-foreground hover:text-foreground"
+                aria-label="Cerrar menú"
               >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {navItems.slice(4).map((item) => {
+                const active =
+                  pathname === item.href || pathname.startsWith(item.href);
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={cn(
+                      "flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition-colors",
+                      active
+                        ? "bg-brand-accent text-brand-accent-fg"
+                        : "bg-secondary/40 text-foreground hover:bg-secondary"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
         </div>
-      </nav>
+      )}
+
+      {/* Mobile Floating Dock (Max 5 spacious slots) */}
+      {(() => {
+        const primaryItems = isClient ? navItems : navItems.slice(0, 4);
+        const overflowItems = isClient ? [] : navItems.slice(4);
+        const isOverflowActive = overflowItems.some(
+          (item) => pathname === item.href || pathname.startsWith(item.href)
+        );
+        const colCount = primaryItems.length + (overflowItems.length > 0 ? 1 : 0);
+
+        return (
+          <nav
+            aria-label="Navegación principal móvil"
+            className="lg:hidden fixed bottom-3 inset-x-3 z-50"
+            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+          >
+            <div
+              className="grid gap-1 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-1.5 shadow-xl"
+              style={{
+                gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
+              }}
+            >
+              {primaryItems.map((item) => {
+                const active =
+                  pathname === item.href ||
+                  (item.href !== "/coach" &&
+                    item.href !== "/hoy" &&
+                    pathname.startsWith(item.href));
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={cn(
+                      "flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[10px] leading-tight font-semibold transition-colors min-w-0",
+                      active
+                        ? "bg-brand-accent text-brand-accent-fg"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate max-w-full">{item.label}</span>
+                  </Link>
+                );
+              })}
+
+              {overflowItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                  className={cn(
+                    "flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[10px] leading-tight font-semibold transition-colors min-w-0",
+                    mobileMenuOpen || isOverflowActive
+                      ? "bg-brand-accent text-brand-accent-fg"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {mobileMenuOpen ? (
+                    <X className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <Menu className="h-4 w-4 shrink-0" />
+                  )}
+                  <span className="truncate max-w-full">Más</span>
+                </button>
+              )}
+            </div>
+          </nav>
+        );
+      })()}
     </div>
   );
 }

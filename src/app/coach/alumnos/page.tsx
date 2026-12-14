@@ -535,7 +535,7 @@ export default function CoachClientsPage() {
 
                     <Link
                       href={`/coach/alumnos/${client.uid}`}
-                      className="inline-flex h-8 items-center justify-center rounded-md bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase tracking-wider"
+                      className="inline-flex h-8 items-center justify-center rounded-md bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase tracking-wider whitespace-nowrap"
                     >
                       {client.readOnly
                         ? "Ver ficha"
