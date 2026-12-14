@@ -5,6 +5,13 @@ import { collection, getDocs, query, where } from "firebase/firestore";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import {
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+  FormDrawer,
+  FormSection,
+  SegmentedControl,
+} from "@/components/ui/FormDrawer";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
 import type {
@@ -192,83 +199,156 @@ export default function MasterCoachesPage() {
           </div>
         )}
 
-        {showCreate && (
-          <form
-            onSubmit={handleCreateCoach}
-            className="rounded-2xl border border-border bg-card p-5 space-y-4"
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <input
-                required
-                placeholder="Nombre *"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-              />
-              <input
-                required
-                placeholder="Apellido *"
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-              />
-              <input
-                required
-                type="email"
-                placeholder="Email *"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-              />
-              <input
-                placeholder="Nombre de submarca (opcional)"
-                value={brandName}
-                onChange={(e) => setBrandName(e.target.value)}
-                className="rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-              />
-              <div className="flex items-center justify-between rounded-xl border border-input px-3 py-2">
-                <span className="text-xs text-muted-foreground">Color acento</span>
-                <input
-                  type="color"
-                  value={accentHex}
-                  onChange={(e) => setAccentHex(e.target.value)}
-                  className="h-6 w-6 bg-transparent border-0 cursor-pointer"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={period}
-                  onChange={(e) =>
-                    setPeriod(e.target.value as CoachSubscriptionPeriod)
-                  }
-                  className="rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
-                >
-                  <option value="mensual">Mensual</option>
-                  <option value="semestral">Semestral</option>
-                  <option value="anual">Anual</option>
-                </select>
-                <input
-                  type="date"
-                  value={nextDueDate}
-                  onChange={(e) => setNextDueDate(e.target.value)}
-                  className="rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
-                />
-              </div>
-            </div>
-
-            {error && <p className="text-xs text-destructive">{error}</p>}
-
-            <div className="flex justify-end">
+        <FormDrawer
+          open={showCreate}
+          onClose={() => setShowCreate(false)}
+          eyebrow="Subarriendo · Master"
+          title="NUEVO ENTRENADOR"
+          subtitle="Cada entrenador gestiona su propia submarca, sus alumnos y su enlace personalizado de acceso."
+          footer={
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowCreate(false)}
+                className="w-full sm:w-auto rounded-full px-5 h-10 text-xs font-semibold"
+              >
+                Cancelar
+              </Button>
               <Button
                 type="submit"
+                form="create-coach-form"
                 disabled={creating}
-                className="rounded-full font-bold uppercase tracking-wider px-6"
+                className="w-full sm:w-auto rounded-full font-bold uppercase tracking-wider px-6 h-10 text-xs"
               >
                 {creating ? "Creando..." : "Crear entrenador"}
               </Button>
             </div>
+          }
+        >
+          <form
+            id="create-coach-form"
+            onSubmit={handleCreateCoach}
+            className="space-y-6"
+          >
+            <FormSection
+              title="1. Datos del entrenador"
+              description="Se generará una clave temporal única para su primer ingreso."
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>Nombre *</label>
+                  <input
+                    required
+                    placeholder="Ej. Matías"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>Apellido *</label>
+                  <input
+                    required
+                    placeholder="Ej. Rojas"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Correo electrónico *
+                </label>
+                <input
+                  required
+                  type="email"
+                  placeholder="coach@correo.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={FIELD_INPUT_CLASS}
+                />
+              </div>
+            </FormSection>
+
+            <FormSection
+              title="2. Identidad de submarca"
+              description="El entrenador podrá editar su nombre, logo y color desde su perfil."
+            >
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Nombre comercial (opcional)
+                </label>
+                <input
+                  placeholder="Ej. Matías Performance"
+                  value={brandName}
+                  onChange={(e) => setBrandName(e.target.value)}
+                  className={FIELD_INPUT_CLASS}
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/35 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="h-7 w-7 rounded-lg border border-border shrink-0"
+                    style={{ backgroundColor: accentHex }}
+                  />
+                  <div>
+                    <div className="text-xs font-semibold">
+                      Color de acento inicial
+                    </div>
+                    <div className="text-[11px] font-mono text-muted-foreground">
+                      {accentHex.toUpperCase()}
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="color"
+                  value={accentHex}
+                  onChange={(e) => setAccentHex(e.target.value)}
+                  className="h-8 w-10 bg-transparent border-0 cursor-pointer"
+                  aria-label="Seleccionar color de acento"
+                />
+              </div>
+            </FormSection>
+
+            <FormSection
+              title="3. Suscripción / Subarriendo (opcional)"
+              description="Referencia interna para tu control de vencimientos."
+            >
+              <div>
+                <label className={FIELD_LABEL_CLASS}>Período</label>
+                <SegmentedControl
+                  value={period}
+                  onChange={setPeriod}
+                  options={[
+                    { value: "mensual", label: "Mensual" },
+                    { value: "semestral", label: "Semestral" },
+                    { value: "anual", label: "Anual" },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Próximo vencimiento (opcional)
+                </label>
+                <input
+                  type="date"
+                  value={nextDueDate}
+                  onChange={(e) => setNextDueDate(e.target.value)}
+                  className={FIELD_INPUT_CLASS}
+                />
+              </div>
+            </FormSection>
+
+            {error && (
+              <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-1">
+                {error}
+              </p>
+            )}
           </form>
-        )}
+        </FormDrawer>
 
         <div className="rounded-2xl border border-border bg-card overflow-hidden">
           {loading ? (

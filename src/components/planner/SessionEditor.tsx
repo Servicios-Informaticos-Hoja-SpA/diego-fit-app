@@ -9,6 +9,11 @@ import {
 } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+  SegmentedControl,
+} from "@/components/ui/FormDrawer";
 import type { ExerciseDoc } from "@/types/exercise";
 import {
   BLOCK_FORMAT_LABELS,
@@ -526,28 +531,20 @@ export function SessionEditor({
       <form onSubmit={handleFormSubmit} className="space-y-5">
         {/* Session Header Metadata */}
         <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-            <div className="flex items-center gap-2">
-              {(["training", "tactical", "rest"] as SessionType[]).map((t) => (
-                <Button
-                  key={t}
-                  type="button"
-                  size="sm"
-                  variant={type === t ? "default" : "outline"}
-                  onClick={() => {
-                    setType(t);
-                    if (t === "rest" && !title) setTitle("Día de descanso");
-                  }}
-                  className="text-xs"
-                >
-                  {t === "training"
-                    ? "Entrenamiento"
-                    : t === "tactical"
-                    ? "Sesión táctica"
-                    : "Día de descanso"}
-                </Button>
-              ))}
-            </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3.5">
+            <SegmentedControl
+              value={type}
+              onChange={(t) => {
+                setType(t);
+                if (t === "rest" && !title) setTitle("Día de descanso");
+              }}
+              options={[
+                { value: "training", label: "Entrenamiento" },
+                { value: "tactical", label: "Sesión táctica" },
+                { value: "rest", label: "Descanso" },
+              ]}
+              className="w-full sm:max-w-md"
+            />
 
             {routineTemplates.length > 0 && type !== "rest" && (
               <select
@@ -559,7 +556,7 @@ export function SessionEditor({
                   if (found) applyRoutineTemplate(found);
                   e.target.value = "";
                 }}
-                className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs"
+                className="rounded-xl border border-input bg-secondary/60 px-3 py-2 text-xs font-medium"
               >
                 <option value="">Cargar plantilla de rutina...</option>
                 {routineTemplates.map((tpl) => (
@@ -572,54 +569,52 @@ export function SessionEditor({
           </div>
 
           {templateNotice && (
-            <div className="text-xs text-brand-accent">{templateNotice}</div>
+            <div className="text-xs text-brand-accent border-l-2 border-brand-accent pl-3 py-0.5">
+              {templateNotice}
+            </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-6 space-y-1">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Título de la sesión *
-              </label>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+            <div className="sm:col-span-6">
+              <label className={FIELD_LABEL_CLASS}>Título de la sesión *</label>
               <input
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Ej. Tren inferior + Potencia"
-                className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                className={FIELD_INPUT_CLASS}
               />
             </div>
 
             {type !== "rest" && (
               <>
-                <div className="sm:col-span-2 space-y-1">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Duración (min)
-                  </label>
+                <div className="sm:col-span-2">
+                  <label className={FIELD_LABEL_CLASS}>Duración (min)</label>
                   <input
                     type="number"
                     min={5}
                     value={estimatedMinutes}
                     onChange={(e) => setEstimatedMinutes(e.target.value)}
-                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm tabular-metrics"
+                    className={`${FIELD_INPUT_CLASS} tabular-metrics`}
                   />
                 </div>
-                <div className="sm:col-span-4 space-y-1">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Foco / categorías (separadas por coma)
+                <div className="sm:col-span-4">
+                  <label className={FIELD_LABEL_CLASS}>
+                    Foco / categorías
                   </label>
                   <input
                     value={focusTagsText}
                     onChange={(e) => setFocusTagsText(e.target.value)}
                     placeholder="Fuerza, Pesos libres, Fútbol"
-                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                    className={FIELD_INPUT_CLASS}
                   />
                 </div>
               </>
             )}
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <div>
+            <label className={FIELD_LABEL_CLASS}>
               {type === "rest"
                 ? "Indicaciones de recuperación / descanso para el alumno"
                 : "Notas generales de la sesión para el alumno"}
@@ -633,7 +628,7 @@ export function SessionEditor({
                   ? "Ej. Caminata suave 30 min + movilidad de cadera."
                   : "Ej. Priorizar velocidad en fase concéntrica."
               }
-              className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+              className={FIELD_INPUT_CLASS}
             />
           </div>
         </div>
@@ -1270,14 +1265,15 @@ export function SessionEditor({
           </div>
         )}
 
-        {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+        {/* Sticky Footer Actions */}
+        <div className="sticky bottom-20 lg:bottom-4 z-30 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-3.5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             {onSaveRoutineTemplate && type !== "rest" && title.trim() && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                className="w-full sm:w-auto text-xs rounded-full"
                 onClick={async () => {
                   await onSaveRoutineTemplate(title.trim(), {
                     type,
@@ -1297,7 +1293,7 @@ export function SessionEditor({
                   );
                 }}
               >
-                Guardar rutina como plantilla
+                Guardar como plantilla
               </Button>
             )}
           </div>
@@ -1307,14 +1303,14 @@ export function SessionEditor({
               type="button"
               variant="outline"
               onClick={onCancel}
-              className="rounded-full"
+              className="flex-1 sm:flex-initial rounded-full text-xs h-10 px-5"
             >
               Cancelar
             </Button>
             <Button
               type="submit"
               disabled={saving}
-              className="rounded-full font-bold uppercase tracking-wider px-6"
+              className="flex-1 sm:flex-initial rounded-full font-bold uppercase tracking-wider text-xs h-10 px-6 whitespace-nowrap"
             >
               {saving ? "Guardando..." : submitLabel}
             </Button>

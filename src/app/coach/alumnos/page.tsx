@@ -7,6 +7,13 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import {
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+  FormDrawer,
+  FormSection,
+  SegmentedControl,
+} from "@/components/ui/FormDrawer";
+import {
   getSantiagoTodayIso,
   getWeekDays,
   getWeekStartMonday,
@@ -342,146 +349,193 @@ export default function CoachClientsPage() {
           </div>
         )}
 
-        {/* Create Client Form */}
-        {showCreate && (
-          <form
-            onSubmit={handleCreateClient}
-            className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4"
-          >
-            <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-              Alta de alumno
+        {/* Create Client Slide-Over Drawer */}
+        <FormDrawer
+          open={showCreate}
+          onClose={() => setShowCreate(false)}
+          eyebrow="Gestión de alumnos"
+          title="NUEVO ALUMNO"
+          subtitle="Creá el acceso privado para tu alumno. Podrá completar su perfil y cambiar su contraseña al ingresar."
+          footer={
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowCreate(false)}
+                className="w-full sm:w-auto rounded-full px-5 h-10 text-xs font-semibold"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                form="create-client-form"
+                disabled={creating}
+                className="w-full sm:w-auto rounded-full font-bold uppercase tracking-wider px-6 h-10 text-xs"
+              >
+                {creating ? "Creando alumno..." : "Crear alumno"}
+              </Button>
             </div>
+          }
+        >
+          <form
+            id="create-client-form"
+            onSubmit={handleCreateClient}
+            className="space-y-6"
+          >
+            <FormSection
+              title="1. Identidad y contacto"
+              description="Datos básicos de acceso del alumno."
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>Nombre *</label>
+                  <input
+                    required
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    placeholder="Ej. Lucas"
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>Apellido *</label>
+                  <input
+                    required
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder="Ej. Silva"
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Nombre *
-                </label>
-                <input
-                  required
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Apellido *
-                </label>
-                <input
-                  required
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Email *
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Correo electrónico *
                 </label>
                 <input
                   required
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                  placeholder="alumno@correo.com"
+                  className={FIELD_INPUT_CLASS}
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Teléfono / WhatsApp
+
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Teléfono / WhatsApp (opcional)
                 </label>
                 <input
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+56 9 ..."
-                  className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                  placeholder="+56 9 1234 5678"
+                  className={FIELD_INPUT_CLASS}
                 />
               </div>
-            </div>
+            </FormSection>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Objetivo deportivo (solo lectura para el alumno)
-              </label>
-              <input
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                placeholder="Ej. Potencia de tren inferior y agilidad"
-                className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-border">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Entrega de acceso inicial
-                </label>
-                <select
-                  value={credentialMode}
-                  onChange={(e) =>
-                    setCredentialMode(
-                      e.target.value as "temp_password" | "reset_link"
-                    )
-                  }
-                  className="w-full rounded-xl border border-input bg-secondary px-3 py-2 text-sm"
-                >
-                  <option value="temp_password">
-                    Generar clave temporal única
-                  </option>
-                  <option value="reset_link">
-                    Generar enlace de establecimiento
-                  </option>
-                </select>
+            <FormSection
+              title="2. Perfil deportivo y acceso"
+              description="El objetivo se muestra al alumno en modo solo lectura."
+            >
+              <div>
+                <label className={FIELD_LABEL_CLASS}>Objetivo principal</label>
+                <input
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
+                  placeholder="Ej. Potencia de tren inferior, agilidad y prevención"
+                  className={FIELD_INPUT_CLASS}
+                />
               </div>
 
-              <div className="space-y-2">
-                <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={reminderEnabled}
-                    onChange={(e) => setReminderEnabled(e.target.checked)}
-                  />
-                  Activar recordatorio de pago (opcional)
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Método de entrega de credenciales
                 </label>
-                {reminderEnabled && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
+                <SegmentedControl
+                  value={credentialMode}
+                  onChange={setCredentialMode}
+                  options={[
+                    { value: "temp_password", label: "Clave temporal" },
+                    { value: "reset_link", label: "Enlace de acceso" },
+                  ]}
+                />
+              </div>
+            </FormSection>
+
+            <FormSection
+              title="3. Recordatorio de pago (opcional)"
+              description="Solo informativo para el alumno y tu panel."
+            >
+              <button
+                type="button"
+                onClick={() => setReminderEnabled((v) => !v)}
+                className="w-full flex items-center justify-between rounded-xl border border-border bg-secondary/35 px-4 py-3 text-left hover:bg-secondary/60 transition-colors"
+              >
+                <div>
+                  <div className="text-xs font-semibold">
+                    Activar recordatorio de vencimiento
+                  </div>
+                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                    {reminderEnabled
+                      ? "Activo — elegí modalidad y fecha"
+                      : "Desactivado por defecto"}
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
+                    reminderEnabled ? "bg-brand-accent" : "bg-secondary border border-border"
+                  }`}
+                >
+                  <span
+                    className={`h-4 w-4 rounded-full transition-transform ${
+                      reminderEnabled
+                        ? "translate-x-4 bg-brand-accent-fg"
+                        : "translate-x-0 bg-muted-foreground"
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {reminderEnabled && (
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <label className={FIELD_LABEL_CLASS}>Modalidad</label>
+                    <SegmentedControl
                       value={planType}
-                      onChange={(e) =>
-                        setPlanType(e.target.value as PaymentPlanType)
-                      }
-                      className="rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
-                    >
-                      <option value="mensual">Mensual</option>
-                      <option value="semestral">Semestral</option>
-                      <option value="anual">Anual</option>
-                      <option value="por_clase">Por clase</option>
-                    </select>
+                      onChange={setPlanType}
+                      options={[
+                        { value: "mensual", label: "Mensual" },
+                        { value: "semestral", label: "Semestral" },
+                        { value: "anual", label: "Anual" },
+                        { value: "por_clase", label: "Por clase" },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className={FIELD_LABEL_CLASS}>
+                      Próximo vencimiento
+                    </label>
                     <input
                       type="date"
                       value={nextDueDate}
                       onChange={(e) => setNextDueDate(e.target.value)}
-                      className="rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
+                      className={FIELD_INPUT_CLASS}
                     />
                   </div>
-                )}
-              </div>
-            </div>
+                </div>
+              )}
+            </FormSection>
 
-            {formError && <p className="text-xs text-destructive">{formError}</p>}
-
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                disabled={creating}
-                className="rounded-full font-bold uppercase tracking-wider px-6"
-              >
-                {creating ? "Creando..." : "Crear alumno"}
-              </Button>
-            </div>
+            {formError && (
+              <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-1">
+                {formError}
+              </p>
+            )}
           </form>
-        )}
+        </FormDrawer>
 
         {/* Filters */}
         <div className="flex flex-col sm:flex-row gap-3">
