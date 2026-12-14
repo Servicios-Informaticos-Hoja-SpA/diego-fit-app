@@ -36,28 +36,34 @@ export async function GET(request: Request) {
     }
 
     const db = getAdminDb();
-    let query: FirebaseFirestore.Query = db
-      .collection("users")
-      .where("role", "==", roleFilter);
+    // Single-field where queries only (avoids requiring undeployed composite indexes)
+    const snap =
+      roleFilter === "client" && auth.role === "coach"
+        ? await db
+            .collection("users")
+            .where("coachId", "==", auth.uid)
+            .get()
+        : await db
+            .collection("users")
+            .where("role", "==", roleFilter)
+            .get();
 
-    if (roleFilter === "client") {
-      if (auth.role === "coach") {
-        query = query.where("coachId", "==", auth.uid);
-      } else if (coachIdFilter) {
-        query = query.where("coachId", "==", coachIdFilter);
-      }
-    }
-
-    const snap = await query.get();
-    let users: Array<UserDoc & { readOnly?: boolean }> = snap.docs.map((doc) => {
-      const data = doc.data() as UserDoc;
-      // Master has read-only oversight on other coaches' clients
-      const readOnly =
-        auth.role === "master" &&
-        data.role === "client" &&
-        data.coachId !== auth.uid;
-      return { ...data, readOnly };
-    });
+    let users: Array<UserDoc & { readOnly?: boolean }> = snap.docs
+      .map((doc) => {
+        const data = doc.data() as UserDoc;
+        const readOnly =
+          auth.role === "master" &&
+          data.role === "client" &&
+          data.coachId !== auth.uid;
+        return { ...data, uid: data.uid || doc.id, readOnly };
+      })
+      .filter((u) => {
+        if (u.role !== roleFilter) return false;
+        if (roleFilter === "client" && coachIdFilter && u.coachId !== coachIdFilter) {
+          return false;
+        }
+        return true;
+      });
 
     if (statusFilter === "active") {
       users = users.filter((u) => u.active);

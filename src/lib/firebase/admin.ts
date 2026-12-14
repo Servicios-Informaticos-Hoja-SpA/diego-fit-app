@@ -28,7 +28,10 @@ function getAdminCredentials() {
   return {
     projectId,
     clientEmail,
-    privateKey: rawPrivateKey.replace(/\\n/g, "\n"),
+    privateKey: rawPrivateKey
+      .replace(/\\\\n/g, "\n")
+      .replace(/\\n/g, "\n")
+      .replace(/\r\n/g, "\n"),
   };
 }
 

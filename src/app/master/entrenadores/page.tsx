@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import { getFirebaseDb } from "@/lib/firebase/client";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
 import type {
   CoachSubscriptionPeriod,
@@ -12,7 +14,7 @@ import type {
 } from "@/types/user";
 
 export default function MasterCoachesPage() {
-  const { getIdToken } = useAuth();
+  const { profile, getIdToken } = useAuth();
   const [data, setData] = useState<PaginatedUsersResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -35,17 +37,48 @@ export default function MasterCoachesPage() {
   }, []);
 
   useEffect(() => {
+    if (!profile || profile.role !== "master") return;
     let cancelled = false;
     async function load() {
-      const token = await getIdToken();
-      if (!token || cancelled) return;
       try {
-        const res = await fetch("/api/admin/users?role=coach&limit=50", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok && !cancelled) {
-          setData((await res.json()) as PaginatedUsersResponse);
+        let loadedFromApi = false;
+        const token = await getIdToken();
+        if (token && !cancelled) {
+          try {
+            const res = await fetch("/api/admin/users?role=coach&limit=50", {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok && !cancelled) {
+              setData((await res.json()) as PaginatedUsersResponse);
+              loadedFromApi = true;
+            }
+          } catch {
+            // Fall through to direct Firestore fallback
+          }
         }
+
+        if (!loadedFromApi && !cancelled) {
+          const db = getFirebaseDb();
+          const snap = await getDocs(
+            query(collection(db, "users"), where("role", "==", "coach"))
+          );
+          if (!cancelled) {
+            const items = snap.docs
+              .map((d) => ({ ...(d.data() as UserDoc), uid: d.id }))
+              .sort((a, b) =>
+                (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+              );
+            setData({
+              items,
+              total: items.length,
+              page: 1,
+              limit: 50,
+              totalPages: 1,
+            });
+          }
+        }
+      } catch {
+        // Ignore transient permission errors
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -54,7 +87,7 @@ export default function MasterCoachesPage() {
     return () => {
       cancelled = true;
     };
-  }, [getIdToken, reloadTick]);
+  }, [profile, getIdToken, reloadTick]);
 
   async function handleCreateCoach(e: React.FormEvent) {
     e.preventDefault();

@@ -538,14 +538,26 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
     let totalSets = 0;
     let totalVolumeKg = 0;
 
+    const parseRepsCount = (raw?: string | null): number => {
+      if (!raw) return 0;
+      const matches = String(raw).match(/\d+(?:\.\d+)?/g);
+      if (!matches || matches.length === 0) return 0;
+      if (matches.length >= 2) {
+        // Range like "8-10" -> use average (9)
+        return (Number(matches[0]) + Number(matches[1])) / 2;
+      }
+      return Number(matches[0]) || 0;
+    };
+
     for (const ent of entries) {
+      if (ent.itemType === "tactical_board") continue;
       for (const s of ent.sets) {
         totalSets += 1;
         if (s.completed) {
           completedSets += 1;
-          const repsNum = parseFloat(String(s.actualReps || "0")) || 0;
-          const weightNum = s.actualWeight || 0;
-          if (repsNum > 0 && weightNum > 0) {
+          const repsNum = parseRepsCount(s.actualReps || s.prescribedReps);
+          const weightNum = Number(s.actualWeight ?? s.prescribedWeight ?? 0);
+          if (repsNum > 0 && Number.isFinite(weightNum) && weightNum > 0) {
             totalVolumeKg += repsNum * weightNum;
           }
         }
@@ -641,7 +653,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
     : undefined;
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
+    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
       {/* Calm Minimal Top Bar (with PWA safe-area top padding) */}
       <header
         className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md px-4 pb-3"
@@ -1365,12 +1377,12 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-2">
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setStage("active")}
-                className="rounded-full px-5"
+                className="w-full sm:w-auto rounded-full px-5 h-11 text-xs font-semibold"
               >
                 ← Volver a editar series
               </Button>
@@ -1378,7 +1390,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 type="button"
                 disabled={submitting}
                 onClick={handleConfirmFinish}
-                className="rounded-full px-6 h-11 font-extrabold uppercase tracking-wider"
+                className="w-full sm:w-auto rounded-full px-6 h-11 text-xs font-extrabold uppercase tracking-wider"
               >
                 {submitting ? "Guardando..." : "Confirmar y completar"}
               </Button>

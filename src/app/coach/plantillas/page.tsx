@@ -86,16 +86,49 @@ export default function CoachTemplatesPage() {
           );
         }
 
+        let loadedEx: ExerciseDoc[] = [];
         const token = await getIdToken();
         if (token && !cancelled) {
-          const exRes = await fetch("/api/exercises/search?limit=48", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (exRes.ok && !cancelled) {
-            const exData = await exRes.json();
-            setExercises(exData.items ?? []);
+          try {
+            const exRes = await fetch("/api/exercises/search?limit=48", {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (exRes.ok && !cancelled) {
+              const exData = await exRes.json();
+              loadedEx = exData.items ?? [];
+            }
+          } catch {
+            // Fall through to direct Firestore fallback
           }
         }
+        if (loadedEx.length === 0 && !cancelled) {
+          const [globalExSnap, ownExSnap] = await Promise.all([
+            getDocs(
+              query(collection(db, "exercises"), where("scope", "==", "global"))
+            ),
+            getDocs(
+              query(
+                collection(db, "exercises"),
+                where("ownerCoachId", "==", profile!.uid)
+              )
+            ),
+          ]);
+          const exMap = new Map<string, ExerciseDoc>();
+          for (const snap of [globalExSnap, ownExSnap]) {
+            for (const d of snap.docs) {
+              const raw = d.data() as Omit<ExerciseDoc, "id">;
+              if (!raw.archived) exMap.set(d.id, { ...raw, id: d.id });
+            }
+          }
+          loadedEx = Array.from(exMap.values()).sort((a, b) =>
+            a.name.localeCompare(b.name, "es")
+          );
+        }
+        if (!cancelled) {
+          setExercises(loadedEx);
+        }
+      } catch {
+        // Guard against transient errors
       } finally {
         if (!cancelled) setLoading(false);
       }

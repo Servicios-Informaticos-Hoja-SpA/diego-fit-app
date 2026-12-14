@@ -61,10 +61,14 @@ export default function CoachClientsPage() {
   }, []);
 
   useEffect(() => {
+    if (
+      !profile ||
+      (profile.role !== "master" && profile.role !== "coach")
+    ) {
+      return;
+    }
     let cancelled = false;
     async function load() {
-      const token = await getIdToken();
-      if (!token || cancelled) return;
       const params = new URLSearchParams({
         role: "client",
         status,
@@ -74,27 +78,88 @@ export default function CoachClientsPage() {
       if (search.trim()) params.set("search", search.trim());
 
       try {
-        const res = await fetch(`/api/admin/users?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok && !cancelled) {
-          setData((await res.json()) as PaginatedUsersResponse);
+        let loadedFromApi = false;
+        const token = await getIdToken();
+        if (token && !cancelled) {
+          try {
+            const res = await fetch(`/api/admin/users?${params.toString()}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok && !cancelled) {
+              setData((await res.json()) as PaginatedUsersResponse);
+              loadedFromApi = true;
+            }
+          } catch {
+            // Fall through to direct Firestore fallback
+          }
+        }
+
+        // Direct Firestore fallback if API route failed
+        if (!loadedFromApi && !cancelled) {
+          const db = getFirebaseDb();
+          const usersQ =
+            profile!.role === "master"
+              ? query(collection(db, "users"), where("role", "==", "client"))
+              : query(
+                  collection(db, "users"),
+                  where("coachId", "==", profile!.uid)
+                );
+          const usersSnap = await getDocs(usersQ);
+          if (!cancelled) {
+            let list: Array<UserDoc & { readOnly?: boolean }> = usersSnap.docs
+              .map((d) => {
+                const u = { ...(d.data() as UserDoc), uid: d.id };
+                const readOnly =
+                  profile!.role === "master" && u.coachId !== profile!.uid;
+                return { ...u, readOnly };
+              })
+              .filter((u) => u.role === "client");
+
+            if (status === "active") list = list.filter((u) => u.active);
+            else if (status === "inactive") list = list.filter((u) => !u.active);
+
+            const qLower = search.trim().toLowerCase();
+            if (qLower) {
+              list = list.filter((u) =>
+                `${u.firstName} ${u.lastName} ${u.email}`
+                  .toLowerCase()
+                  .includes(qLower)
+              );
+            }
+            list.sort((a, b) =>
+              (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+            );
+
+            const limit = 10;
+            const total = list.length;
+            const totalPages = Math.max(1, Math.ceil(total / limit));
+            const safePage = Math.min(page, totalPages);
+            const start = (safePage - 1) * limit;
+
+            setData({
+              items: list.slice(start, start + limit),
+              total,
+              page: safePage,
+              limit,
+              totalPages,
+            });
+          }
         }
 
         // Load current week's scheduled sessions summary using single-field index
-        if (profile && !cancelled) {
+        if (!cancelled) {
           try {
             const currentWeekStart = getWeekStartMonday(getSantiagoTodayIso());
             const db = getFirebaseDb();
             const sessQ =
-              profile.role === "master"
+              profile!.role === "master"
                 ? query(
                     collection(db, "scheduledSessions"),
                     where("weekStartDate", "==", currentWeekStart)
                   )
                 : query(
                     collection(db, "scheduledSessions"),
-                    where("coachId", "==", profile.uid)
+                    where("coachId", "==", profile!.uid)
                   );
             const sessSnap = await getDocs(sessQ);
             if (!cancelled) {
@@ -111,6 +176,8 @@ export default function CoachClientsPage() {
             // Non-blocking summary
           }
         }
+      } catch {
+        // Guard against transient errors
       } finally {
         if (!cancelled) setLoading(false);
       }

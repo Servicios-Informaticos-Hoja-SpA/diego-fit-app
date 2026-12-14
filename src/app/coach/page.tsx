@@ -228,12 +228,30 @@ export default function CoachDashboardPage() {
         }
 
         if (profile!.role === "master" && !cancelled) {
-          const coachRes = await fetch("/api/admin/users?role=coach&limit=50", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (coachRes.ok && !cancelled) {
-            const coachData = (await coachRes.json()) as PaginatedUsersResponse;
-            setStats((prev) => ({ ...prev, coachesCount: coachData.total }));
+          let loadedCoaches = false;
+          try {
+            const coachRes = await fetch("/api/admin/users?role=coach&limit=50", {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (coachRes.ok && !cancelled) {
+              const coachData = (await coachRes.json()) as PaginatedUsersResponse;
+              setStats((prev) => ({ ...prev, coachesCount: coachData.total }));
+              loadedCoaches = true;
+            }
+          } catch {
+            // Fall through to direct Firestore fallback
+          }
+          if (!loadedCoaches && !cancelled) {
+            try {
+              const cSnap = await getDocs(
+                query(collection(db, "users"), where("role", "==", "coach"))
+              );
+              if (!cancelled) {
+                setStats((prev) => ({ ...prev, coachesCount: cSnap.size }));
+              }
+            } catch {
+              // Non-blocking
+            }
           }
         }
       } catch {
