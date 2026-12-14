@@ -1,0 +1,1537 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  RefreshCw,
+  Timer,
+  Video,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { YouTubeFacade } from "@/components/media/YouTubeFacade";
+import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
+import { Button } from "@/components/ui/button";
+import { getFirebaseDb } from "@/lib/firebase/client";
+import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
+import type { ExerciseDoc } from "@/types/exercise";
+import {
+  BLOCK_FORMAT_LABELS,
+  PHASE_LABELS,
+  type ScheduledSessionDoc,
+  type SessionItem,
+} from "@/types/routine";
+import type { TacticalBoardDoc } from "@/types/tactical";
+import type { UserDoc } from "@/types/user";
+import type {
+  LoggedExerciseEntry,
+  LoggedSet,
+  WorkoutLogDoc,
+} from "@/types/workout";
+
+interface WorkoutRunnerProps {
+  sessionId: string;
+  mode: "client" | "coach";
+}
+
+interface FlatItemMeta {
+  item: SessionItem;
+  phaseLabel: string;
+  blockName: string;
+  blockFormat: string;
+  blockTimeCapSec?: number | null;
+}
+
+const FEEDBACK_CHIPS = [
+  "Esfuerzo percibido (RPE)",
+  "Sensaciones físicas",
+  "Molestia o fatiga",
+  "Cargas cómodas / pesadas",
+];
+
+function formatClock(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = String(Math.floor(safe / 60)).padStart(2, "0");
+  const s = String(safe % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function playBeep() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.18);
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  } catch {
+    // Ignore audio restrictions
+  }
+}
+
+export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
+  const { profile, loading: authLoading, getIdToken } = useAuth();
+  const router = useRouter();
+
+  const [session, setSession] = useState<ScheduledSessionDoc | null>(null);
+  const [clientDoc, setClientDoc] = useState<UserDoc | null>(null);
+  const [exercisesMap, setExercisesMap] = useState<Map<string, ExerciseDoc>>(
+    new Map()
+  );
+  const [boardsMap, setBoardsMap] = useState<Map<string, TacticalBoardDoc>>(
+    new Map()
+  );
+  const [lastLoads, setLastLoads] = useState<Record<string, string>>({});
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lockBlockedMessage, setLockBlockedMessage] = useState<string | null>(
+    null
+  );
+  const [isOffline, setIsOffline] = useState(false);
+
+  // Runner workflow stage: preview -> active -> review
+  const [stage, setStage] = useState<"preview" | "active" | "review">("preview");
+  const [viewMode, setViewMode] = useState<"focus" | "full">("focus");
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  // Live workout state
+  const [entries, setEntries] = useState<LoggedExerciseEntry[]>([]);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [restRemainingSec, setRestRemainingSec] = useState(0);
+  const [exerciseTimerSec, setExerciseTimerSec] = useState(0);
+  const [exerciseTimerRunning, setExerciseTimerRunning] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Modals (video in full-routine view, exercise substitution)
+  const [videoModalExercise, setVideoModalExercise] =
+    useState<ExerciseDoc | null>(null);
+  const [substituteEntryIdx, setSubstituteEntryIdx] = useState<number | null>(
+    null
+  );
+
+  const lockHeldRef = useRef(false);
+  const draftKey = `df_workout_draft_${sessionId}`;
+
+  // Monitor online/offline state
+  useEffect(() => {
+    const syncOnline = () => setIsOffline(!navigator.onLine);
+    syncOnline();
+    window.addEventListener("online", syncOnline);
+    window.addEventListener("offline", syncOnline);
+    return () => {
+      window.removeEventListener("online", syncOnline);
+      window.removeEventListener("offline", syncOnline);
+    };
+  }, []);
+
+  // Redirect cleanly if unauthenticated once AuthProvider settles
+  useEffect(() => {
+    if (!authLoading && !profile) {
+      router.replace("/login");
+    }
+  }, [authLoading, profile, router]);
+
+  // Load session, exercises, tactical boards, last real loads, and any saved draft
+  useEffect(() => {
+    if (authLoading || !profile || !sessionId) return;
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const db = getFirebaseDb();
+        const sessSnap = await getDoc(doc(db, "scheduledSessions", sessionId));
+        if (!sessSnap.exists() || cancelled) {
+          setLoading(false);
+          return;
+        }
+        const sess = {
+          ...(sessSnap.data() as ScheduledSessionDoc),
+          id: sessSnap.id,
+        };
+        setSession(sess);
+
+        // Check active lock held by another role/user
+        if (
+          sess.activeLock &&
+          sess.activeLock.lockedByUid !== profile!.uid &&
+          Date.now() - Date.parse(sess.activeLock.heartbeatAt) < 15 * 60 * 1000
+        ) {
+          setLockBlockedMessage(
+            sess.activeLock.lockedByRole === "client"
+              ? "El alumno está registrando esta sesión en vivo en este momento."
+              : "Tu entrenador está dirigiendo y registrando esta sesión en vivo."
+          );
+        }
+
+        if (mode === "coach") {
+          try {
+            const cSnap = await getDoc(doc(db, "users", sess.clientId));
+            if (cSnap.exists() && !cancelled) {
+              setClientDoc(cSnap.data() as UserDoc);
+            }
+          } catch {
+            // Non-blocking
+          }
+        }
+
+        // Gather referenced exercise & tactical board IDs
+        const exIds = new Set<string>();
+        const boardIds = new Set<string>();
+        for (const ph of sess.phases ?? []) {
+          for (const blk of ph.blocks ?? []) {
+            for (const it of blk.items ?? []) {
+              if (it.exerciseId) exIds.add(it.exerciseId);
+              if (it.tacticalBoardId) boardIds.add(it.tacticalBoardId);
+            }
+          }
+        }
+
+        const nextExMap = new Map<string, ExerciseDoc>();
+        await Promise.all(
+          Array.from(exIds).map(async (id) => {
+            try {
+              const snap = await getDoc(doc(db, "exercises", id));
+              if (snap.exists()) {
+                const ex = { ...(snap.data() as ExerciseDoc), id: snap.id };
+                nextExMap.set(id, ex);
+                for (const altId of ex.alternativeExerciseIds ?? []) {
+                  if (!nextExMap.has(altId)) {
+                    try {
+                      const altSnap = await getDoc(doc(db, "exercises", altId));
+                      if (altSnap.exists()) {
+                        nextExMap.set(altId, {
+                          ...(altSnap.data() as ExerciseDoc),
+                          id: altSnap.id,
+                        });
+                      }
+                    } catch {
+                      // Non-blocking
+                    }
+                  }
+                }
+              }
+            } catch {
+              // Non-blocking
+            }
+          })
+        );
+
+        const nextBoardsMap = new Map<string, TacticalBoardDoc>();
+        await Promise.all(
+          Array.from(boardIds).map(async (id) => {
+            try {
+              const snap = await getDoc(doc(db, "tacticalBoards", id));
+              if (snap.exists()) {
+                nextBoardsMap.set(id, {
+                  ...(snap.data() as TacticalBoardDoc),
+                  id: snap.id,
+                });
+              }
+            } catch {
+              // Non-blocking
+            }
+          })
+        );
+
+        // Load client's previous workoutLogs to compute subtle "Last time" hint (non-blocking)
+        const prevLoadMap: Record<string, string> = {};
+        const prevNumericWeight: Record<string, number> = {};
+        try {
+          const logsSnap = await getDocs(
+            query(
+              collection(db, "workoutLogs"),
+              where("clientId", "==", sess.clientId)
+            )
+          );
+          const logs = logsSnap.docs
+            .map((d) => d.data() as WorkoutLogDoc)
+            .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+
+          for (const log of logs) {
+            for (const entry of log.entries ?? []) {
+              if (!entry.exerciseId || prevLoadMap[entry.exerciseId]) continue;
+              const doneSet = entry.sets.find((s) => s.completed);
+              if (doneSet) {
+                const parts = [];
+                if (doneSet.actualWeight) {
+                  parts.push(`${doneSet.actualWeight} kg`);
+                  prevNumericWeight[entry.exerciseId] = doneSet.actualWeight;
+                }
+                if (doneSet.actualReps) parts.push(`× ${doneSet.actualReps}`);
+                if (doneSet.actualTimeSec) parts.push(`${doneSet.actualTimeSec}s`);
+                if (parts.length > 0) {
+                  prevLoadMap[entry.exerciseId] = parts.join(" ");
+                }
+              }
+            }
+          }
+        } catch {
+          // Non-blocking if offline or no logs yet
+        }
+
+        if (!cancelled) {
+          setExercisesMap(nextExMap);
+          setBoardsMap(nextBoardsMap);
+          setLastLoads(prevLoadMap);
+
+          // Check localStorage draft for mid-workout resume
+          let restored = false;
+          try {
+            const rawDraft = window.localStorage.getItem(draftKey);
+            if (rawDraft) {
+              const parsed = JSON.parse(rawDraft) as {
+                entries: LoggedExerciseEntry[];
+                elapsedSec: number;
+              };
+              if (Array.isArray(parsed.entries) && parsed.entries.length > 0) {
+                setEntries(parsed.entries);
+                setElapsedSec(parsed.elapsedSec || 0);
+                restored = true;
+              }
+            }
+          } catch {
+            // Ignore draft parse errors
+          }
+
+          if (!restored) {
+            const initialEntries: LoggedExerciseEntry[] = [];
+            for (const ph of sess.phases ?? []) {
+              for (const blk of ph.blocks ?? []) {
+                for (const it of blk.items ?? []) {
+                  const fallbackW =
+                    it.exerciseId && prevNumericWeight[it.exerciseId]
+                      ? prevNumericWeight[it.exerciseId]
+                      : null;
+                  initialEntries.push({
+                    itemId: it.id,
+                    itemType: it.itemType,
+                    exerciseId: it.exerciseId,
+                    exerciseNameSnapshot: it.exerciseNameSnapshot,
+                    substitutedFromName: null,
+                    tacticalBoardId: it.tacticalBoardId,
+                    notes: it.notes ?? "",
+                    sets: it.sets.map((s) => ({
+                      setNumber: s.setNumber,
+                      prescribedReps: s.targetReps ?? "",
+                      prescribedWeight: s.targetWeight ?? null,
+                      actualReps: s.targetReps ?? "",
+                      actualWeight: s.targetWeight ?? fallbackW,
+                      actualTimeSec: s.targetTimeSec ?? null,
+                      actualDistanceM: s.targetDistanceM ?? null,
+                      actualRpe: s.targetRpe ?? null,
+                      completed: false,
+                    })),
+                  });
+                }
+              }
+            }
+            setEntries(initialEntries);
+          }
+        }
+      } catch (err) {
+        console.error("[WorkoutRunner] Load failed:", err);
+        if (!cancelled) {
+          setLoadError(
+            "No se pudo cargar la sesión. Verificá tu conexión o permisos."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, profile, sessionId, mode, draftKey]);
+
+  const flatMeta: FlatItemMeta[] = useMemo(() => {
+    if (!session) return [];
+    const list: FlatItemMeta[] = [];
+    for (const ph of session.phases) {
+      for (const blk of ph.blocks) {
+        for (const it of blk.items) {
+          list.push({
+            item: it,
+            phaseLabel: PHASE_LABELS[ph.phase],
+            blockName: blk.name,
+            blockFormat: BLOCK_FORMAT_LABELS[blk.format],
+            blockTimeCapSec: blk.timeCapSec,
+          });
+        }
+      }
+    }
+    return list;
+  }, [session]);
+
+  // Autosave workout draft in localStorage during active stage
+  useEffect(() => {
+    if (stage !== "active" || entries.length === 0) return;
+    try {
+      window.localStorage.setItem(
+        draftKey,
+        JSON.stringify({ entries, elapsedSec })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [stage, entries, elapsedSec, draftKey]);
+
+  // Main workout stopwatch
+  useEffect(() => {
+    if (stage !== "active") return;
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [stage]);
+
+  // Rest countdown timer
+  useEffect(() => {
+    if (restRemainingSec <= 0) return;
+    const id = window.setInterval(() => {
+      setRestRemainingSec((prev) => {
+        if (prev <= 1) {
+          playBeep();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [restRemainingSec]);
+
+  // Exercise / Interval countdown timer
+  useEffect(() => {
+    if (!exerciseTimerRunning || exerciseTimerSec <= 0) return;
+    const id = window.setInterval(() => {
+      setExerciseTimerSec((prev) => {
+        if (prev <= 1) {
+          playBeep();
+          setExerciseTimerRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [exerciseTimerRunning, exerciseTimerSec]);
+
+  const releaseLock = useCallback(async () => {
+    if (!lockHeldRef.current) return;
+    lockHeldRef.current = false;
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      await fetch(`/api/sessions/${sessionId}/lock`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Offline — lock expires naturally via TTL
+    }
+  }, [getIdToken, sessionId]);
+
+  // Release lock cleanly on unmount if still held
+  useEffect(() => {
+    return () => {
+      void releaseLock();
+    };
+  }, [releaseLock]);
+
+  async function handleStartSession() {
+    setLockBlockedMessage(null);
+    if (navigator.onLine) {
+      try {
+        const token = await getIdToken();
+        if (token) {
+          const res = await fetch(`/api/sessions/${sessionId}/lock`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.status === 409) {
+            const data = await res.json();
+            setLockBlockedMessage(
+              data.error || "Sesión bloqueada temporalmente por otro usuario."
+            );
+            return;
+          }
+          if (res.ok) {
+            lockHeldRef.current = true;
+          }
+        }
+      } catch {
+        // Proceed offline using local persistence
+      }
+    }
+    setStage("active");
+  }
+
+  function updateLoggedSet(
+    entryIdx: number,
+    setIdx: number,
+    patch: Partial<LoggedSet>,
+    autoStartRestSec?: number | null
+  ) {
+    setEntries((prev) =>
+      prev.map((ent, eIdx) => {
+        if (eIdx !== entryIdx) return ent;
+        return {
+          ...ent,
+          sets: ent.sets.map((s, sIdx) =>
+            sIdx === setIdx ? { ...s, ...patch } : s
+          ),
+        };
+      })
+    );
+
+    if (patch.completed && autoStartRestSec && autoStartRestSec > 0) {
+      setRestRemainingSec(autoStartRestSec);
+    }
+  }
+
+  function handleSubstituteExercise(entryIdx: number, altEx: ExerciseDoc) {
+    setEntries((prev) =>
+      prev.map((ent, idx) =>
+        idx === entryIdx
+          ? {
+              ...ent,
+              substitutedFromName:
+                ent.substitutedFromName || ent.exerciseNameSnapshot,
+              exerciseId: altEx.id,
+              exerciseNameSnapshot: altEx.name,
+            }
+          : ent
+      )
+    );
+    setSubstituteEntryIdx(null);
+  }
+
+  const summaryStats = useMemo(() => {
+    let completedSets = 0;
+    let totalSets = 0;
+    let totalVolumeKg = 0;
+
+    for (const ent of entries) {
+      for (const s of ent.sets) {
+        totalSets += 1;
+        if (s.completed) {
+          completedSets += 1;
+          const repsNum = parseFloat(String(s.actualReps || "0")) || 0;
+          const weightNum = s.actualWeight || 0;
+          if (repsNum > 0 && weightNum > 0) {
+            totalVolumeKg += repsNum * weightNum;
+          }
+        }
+      }
+    }
+
+    return {
+      completedSets,
+      totalSets,
+      totalVolumeKg: Math.round(totalVolumeKg),
+    };
+  }, [entries]);
+
+  async function handleConfirmFinish() {
+    if (!session || !profile) return;
+    setSubmitting(true);
+    try {
+      const db = getFirebaseDb();
+      const nowIso = new Date().toISOString();
+      const logRef = doc(collection(db, "workoutLogs"));
+
+      const logDoc: WorkoutLogDoc = {
+        id: logRef.id,
+        sessionId: session.id,
+        clientId: session.clientId,
+        coachId: session.coachId,
+        scheduledDate: session.date,
+        completedAt: nowIso,
+        completedByUid: profile.uid,
+        completedByRole: profile.role,
+        durationSec: elapsedSec,
+        totalVolumeKg: summaryStats.totalVolumeKg,
+        entries,
+        clientFeedback: feedback.trim() || null,
+        postNotes: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const cleanLog = JSON.parse(JSON.stringify(logDoc));
+      await setDoc(logRef, cleanLog);
+      await updateDoc(doc(db, "scheduledSessions", session.id), {
+        status: "completed",
+        activeLock: null,
+        updatedAt: nowIso,
+      });
+
+      lockHeldRef.current = false;
+      try {
+        window.localStorage.removeItem(draftKey);
+      } catch {
+        // Ignore
+      }
+
+      router.replace(
+        mode === "coach" ? `/coach/alumnos/${session.clientId}` : "/hoy"
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="text-xs uppercase tracking-widest text-muted-foreground">
+          Cargando sesión...
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 bg-background text-center">
+        <p className="text-sm text-muted-foreground">
+          {loadError || "Sesión no encontrada."}
+        </p>
+        <Button variant="outline" onClick={() => router.back()}>
+          Volver
+        </Button>
+      </div>
+    );
+  }
+
+  const currentMeta = flatMeta[activeIndex];
+  const currentEntry = entries[activeIndex];
+  const currentExercise = currentEntry?.exerciseId
+    ? exercisesMap.get(currentEntry.exerciseId)
+    : undefined;
+  const currentBoard = currentEntry?.tacticalBoardId
+    ? boardsMap.get(currentEntry.tacticalBoardId)
+    : undefined;
+
+  return (
+    <div className="min-h-screen bg-background text-foreground flex flex-col">
+      {/* Calm Minimal Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md px-4 py-3">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {mode === "coach" && (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-brand-accent shrink-0" />
+                  <span className="truncate">
+                    En vivo ·{" "}
+                    {clientDoc
+                      ? `${clientDoc.firstName} ${clientDoc.lastName}`
+                      : "Alumno"}
+                  </span>
+                </>
+              )}
+              {mode === "client" && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await releaseLock();
+                    router.push("/hoy");
+                  }}
+                  className="hover:text-foreground"
+                >
+                  ← Volver a Hoy
+                </button>
+              )}
+              {isOffline && (
+                <span className="inline-flex items-center gap-1 text-destructive">
+                  <WifiOff className="h-3.5 w-3.5" /> Offline
+                </span>
+              )}
+            </div>
+            {mode === "coach" && stage === "active" && (
+              <div className="text-xs text-muted-foreground">
+                Perfil del alumno bloqueado (sin colisión)
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {stage === "active" && (
+              <span className="text-sm font-bold tabular-metrics">
+                {formatClock(elapsedSec)}
+              </span>
+            )}
+            {stage === "active" && (
+              <Button
+                size="sm"
+                onClick={() => setStage("review")}
+                className="rounded-full text-xs font-bold uppercase tracking-wider h-8 px-4"
+              >
+                Revisar y cerrar
+              </Button>
+            )}
+            {stage !== "active" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  await releaseLock();
+                  router.back();
+                }}
+                className="text-xs h-8"
+              >
+                Salir
+              </Button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-3xl w-full mx-auto p-4 sm:p-6 pb-32 space-y-5">
+        {lockBlockedMessage && (
+          <div className="rounded-2xl border border-border bg-card p-6 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-brand-accent">
+              <span className="h-2 w-2 rounded-full bg-brand-accent" />
+              Sesión en curso
+            </div>
+            <h1 className="font-display text-2xl font-extrabold uppercase">
+              {session.title}
+            </h1>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {lockBlockedMessage}
+            </p>
+            <Button
+              variant="outline"
+              onClick={() => router.back()}
+              className="rounded-full"
+            >
+              Volver
+            </Button>
+          </div>
+        )}
+
+        {/* STAGE 1: PREVIEW */}
+        {!lockBlockedMessage && stage === "preview" && (
+          <div className="space-y-6">
+            <div className="space-y-2 border-b border-border pb-5">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-brand-accent">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+                {session.date}
+                {session.estimatedMinutes
+                  ? ` · ${session.estimatedMinutes} min`
+                  : ""}
+                {session.focusTags.length > 0
+                  ? ` · ${session.focusTags.join(", ")}`
+                  : ""}
+              </div>
+              <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight leading-none">
+                {session.title}
+              </h1>
+              {session.coachNotes && (
+                <p className="text-sm text-muted-foreground leading-relaxed pt-1">
+                  {session.coachNotes}
+                </p>
+              )}
+            </div>
+
+            {/* Phase Breakdown Preview */}
+            <div className="space-y-4">
+              {session.phases.map((ph) => {
+                const blocks = ph.blocks.filter((b) => b.items.length > 0);
+                if (blocks.length === 0) return null;
+                return (
+                  <div key={ph.phase} className="space-y-2.5">
+                    <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                      {PHASE_LABELS[ph.phase]}
+                    </div>
+                    {blocks.map((blk) => (
+                      <div
+                        key={blk.id}
+                        className="rounded-2xl border border-border bg-card p-4 space-y-2"
+                      >
+                        <div className="flex items-baseline justify-between border-b border-border pb-2">
+                          <span className="text-xs font-bold uppercase tracking-wider">
+                            {blk.name}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {BLOCK_FORMAT_LABELS[blk.format]}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-border">
+                          {blk.items.map((it) => {
+                            const ex = it.exerciseId
+                              ? exercisesMap.get(it.exerciseId)
+                              : undefined;
+                            const thumb = ex?.youtubeVideoId
+                              ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
+                              : ex?.fallbackMediaUrl;
+                            const s0 = it.sets[0];
+                            return (
+                              <div
+                                key={it.id}
+                                className="py-2.5 flex items-center gap-3"
+                              >
+                                {it.itemType === "exercise" && (
+                                  <div className="w-16 aspect-video rounded-lg overflow-hidden border border-border bg-secondary shrink-0">
+                                    {thumb ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={thumb}
+                                        alt={it.exerciseNameSnapshot}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : null}
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-semibold truncate">
+                                    {it.exerciseNameSnapshot}
+                                  </div>
+                                  <div className="text-xs text-muted-foreground tabular-metrics">
+                                    {it.itemType === "tactical_board"
+                                      ? "Pizarra táctica interactiva"
+                                      : `${it.sets.length} series${
+                                          s0?.targetReps
+                                            ? ` × ${s0.targetReps}`
+                                            : ""
+                                        }${
+                                          s0?.targetWeight
+                                            ? ` · ${s0.targetWeight} kg`
+                                            : ""
+                                        }${
+                                          s0?.targetTimeSec
+                                            ? ` · ${s0.targetTimeSec}s`
+                                            : ""
+                                        }`}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+
+            <Button
+              onClick={handleStartSession}
+              className="w-full rounded-full h-12 text-xs font-extrabold uppercase tracking-widest"
+            >
+              {elapsedSec > 0
+                ? "Reanudar entrenamiento"
+                : mode === "coach"
+                ? "Iniciar registro presencial en vivo"
+                : "Iniciar entrenamiento"}
+            </Button>
+          </div>
+        )}
+
+        {/* STAGE 2: ACTIVE WORKOUT (DUAL VIEW: FOCUS <-> FULL ROUTINE) */}
+        {!lockBlockedMessage && stage === "active" && entries.length > 0 && (
+          <div className="space-y-4">
+            {/* Dual View Switcher */}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-secondary border border-border">
+              <button
+                type="button"
+                onClick={() => setViewMode("focus")}
+                className="py-2 rounded-lg text-xs font-bold transition-colors"
+                style={{
+                  backgroundColor:
+                    viewMode === "focus" ? "var(--card)" : "transparent",
+                  color:
+                    viewMode === "focus"
+                      ? "var(--foreground)"
+                      : "var(--muted-foreground)",
+                }}
+              >
+                Ejercicio actual ({activeIndex + 1}/{entries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("full")}
+                className="py-2 rounded-lg text-xs font-bold transition-colors"
+                style={{
+                  backgroundColor:
+                    viewMode === "full" ? "var(--card)" : "transparent",
+                  color:
+                    viewMode === "full"
+                      ? "var(--foreground)"
+                      : "var(--muted-foreground)",
+                }}
+              >
+                Rutina completa ({summaryStats.completedSets}/
+                {summaryStats.totalSets} series)
+              </button>
+            </div>
+
+            {viewMode === "focus" && currentEntry && currentMeta ? (
+              /* FOCUS VIEW (Step-by-step) */
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs uppercase tracking-wider text-muted-foreground">
+                    <span className="text-brand-accent font-semibold">
+                      {currentMeta.blockName} · {activeIndex + 1} de{" "}
+                      {entries.length}
+                    </span>
+                    <span>{currentMeta.blockFormat}</span>
+                  </div>
+                  <h2 className="font-display text-3xl font-extrabold uppercase tracking-tight leading-none">
+                    {currentEntry.exerciseNameSnapshot}
+                  </h2>
+                  {currentEntry.exerciseId &&
+                    lastLoads[currentEntry.exerciseId] && (
+                      <div className="text-xs text-muted-foreground tabular-metrics">
+                        Última marca real: {lastLoads[currentEntry.exerciseId]}
+                      </div>
+                    )}
+                  {currentEntry.notes && (
+                    <p className="text-xs text-muted-foreground border-l-2 border-brand-accent pl-2.5 py-0.5 mt-1">
+                      {currentEntry.notes}
+                    </p>
+                  )}
+                </div>
+
+                {/* Video Guide or Tactical Board */}
+                {currentEntry.itemType === "tactical_board" && currentBoard ? (
+                  <TacticalBoardCanvas
+                    title={currentBoard.title}
+                    pitchType={currentBoard.pitchType}
+                    steps={currentBoard.steps}
+                    durationPerStepMs={currentBoard.durationPerStepMs}
+                    editable={false}
+                  />
+                ) : currentExercise ? (
+                  <YouTubeFacade
+                    videoId={currentExercise.youtubeVideoId}
+                    title={currentExercise.name}
+                    startSec={currentExercise.youtubeStartSec}
+                    endSec={currentExercise.youtubeEndSec}
+                    fallbackMediaUrl={currentExercise.fallbackMediaUrl}
+                    autoPlayWhenVisible={
+                      mode === "client" && (profile?.autoPlayVideos ?? true)
+                    }
+                  />
+                ) : null}
+
+                {/* Optional Exercise / Interval Timer (for time-based sets or AMRAP/EMOM/Tabata) */}
+                {(currentEntry.sets[0]?.actualTimeSec ||
+                  currentMeta.blockTimeCapSec) && (
+                  <div className="rounded-xl border border-border bg-card px-4 py-3 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Timer className="h-4 w-4 text-brand-accent" />
+                      <div>
+                        <div className="text-xs uppercase tracking-wider text-muted-foreground">
+                          Cronómetro ejercicio
+                        </div>
+                        <div className="text-lg font-black tabular-metrics">
+                          {formatClock(
+                            exerciseTimerSec ||
+                              currentEntry.sets[0]?.actualTimeSec ||
+                              currentMeta.blockTimeCapSec ||
+                              30
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          if (!exerciseTimerRunning && exerciseTimerSec === 0) {
+                            setExerciseTimerSec(
+                              currentEntry.sets[0]?.actualTimeSec ||
+                                currentMeta.blockTimeCapSec ||
+                                30
+                            );
+                          }
+                          setExerciseTimerRunning((r) => !r);
+                        }}
+                        className="rounded-full text-xs h-8 px-3"
+                      >
+                        {exerciseTimerRunning ? "Pausar" : "Iniciar"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setExerciseTimerRunning(false);
+                          setExerciseTimerSec(0);
+                        }}
+                        className="text-xs h-8"
+                      >
+                        Saltar
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Live Set Logging Table */}
+                <div className="rounded-2xl border border-border bg-card px-4 py-2">
+                  <div className="grid grid-cols-12 text-xs uppercase tracking-wider text-muted-foreground py-2 border-b border-border">
+                    <span className="col-span-2">Serie</span>
+                    <span className="col-span-4 text-center">Peso (kg)</span>
+                    <span className="col-span-4 text-center">
+                      {currentEntry.sets[0]?.actualTimeSec
+                        ? "Tiempo (s)"
+                        : "Reps"}
+                    </span>
+                    <span className="col-span-2 text-right">Ok</span>
+                  </div>
+
+                  {currentEntry.sets.map((s, sIdx) => {
+                    const prescribedRest =
+                      currentMeta.item.sets[sIdx]?.restSec ?? 60;
+                    const isTime = Boolean(s.actualTimeSec);
+                    return (
+                      <div
+                        key={s.setNumber}
+                        className="grid grid-cols-12 items-center gap-2 py-2.5 border-b border-border last:border-b-0"
+                      >
+                        <span className="col-span-2 text-xs font-bold tabular-metrics text-muted-foreground">
+                          S{s.setNumber}
+                        </span>
+                        <div className="col-span-4">
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={s.actualWeight ?? ""}
+                            onChange={(e) =>
+                              updateLoggedSet(activeIndex, sIdx, {
+                                actualWeight: e.target.value
+                                  ? Number(e.target.value)
+                                  : null,
+                              })
+                            }
+                            placeholder="—"
+                            className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
+                          />
+                        </div>
+                        <div className="col-span-4">
+                          {isTime ? (
+                            <input
+                              type="number"
+                              value={s.actualTimeSec ?? ""}
+                              onChange={(e) =>
+                                updateLoggedSet(activeIndex, sIdx, {
+                                  actualTimeSec: e.target.value
+                                    ? Number(e.target.value)
+                                    : null,
+                                })
+                              }
+                              className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
+                            />
+                          ) : (
+                            <input
+                              value={s.actualReps ?? ""}
+                              onChange={(e) =>
+                                updateLoggedSet(activeIndex, sIdx, {
+                                  actualReps: e.target.value,
+                                })
+                              }
+                              placeholder="Reps"
+                              className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
+                            />
+                          )}
+                        </div>
+                        <div className="col-span-2 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateLoggedSet(
+                                activeIndex,
+                                sIdx,
+                                { completed: !s.completed },
+                                !s.completed ? prescribedRest : null
+                              )
+                            }
+                            aria-label={`Marcar serie ${s.setNumber}`}
+                            className="h-9 w-9 rounded-full flex items-center justify-center transition-colors"
+                            style={{
+                              backgroundColor: s.completed
+                                ? "var(--brand-accent)"
+                                : "transparent",
+                              color: s.completed
+                                ? "var(--brand-accent-fg)"
+                                : "var(--muted-foreground)",
+                              border: s.completed
+                                ? "1.5px solid var(--brand-accent)"
+                                : "1.5px solid var(--input)",
+                            }}
+                          >
+                            <Check className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Prev / Substitute / Next Bar */}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={activeIndex <= 0}
+                    onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                    className="gap-1"
+                  >
+                    <ChevronLeft className="h-4 w-4" /> Anterior
+                  </Button>
+
+                  {currentExercise &&
+                    currentExercise.alternativeExerciseIds.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSubstituteEntryIdx(activeIndex)}
+                        className="text-xs gap-1.5"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Alternativa
+                      </Button>
+                    )}
+
+                  {activeIndex < entries.length - 1 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() =>
+                        setActiveIndex((i) =>
+                          Math.min(entries.length - 1, i + 1)
+                        )
+                      }
+                      className="gap-1 rounded-full px-4 font-bold"
+                    >
+                      Siguiente <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setStage("review")}
+                      className="rounded-full px-4 font-bold uppercase"
+                    >
+                      Revisar cierre
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* FULL ROUTINE VIEW (Same live weight/reps logging + rest timer!) */
+              <div className="space-y-4">
+                {entries.map((entry, eIdx) => {
+                  const meta = flatMeta[eIdx];
+                  const ex = entry.exerciseId
+                    ? exercisesMap.get(entry.exerciseId)
+                    : undefined;
+                  const board = entry.tacticalBoardId
+                    ? boardsMap.get(entry.tacticalBoardId)
+                    : undefined;
+
+                  return (
+                    <div
+                      key={entry.itemId}
+                      className="rounded-2xl border border-border bg-card p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs uppercase tracking-wider text-muted-foreground">
+                            {meta?.blockName}
+                          </div>
+                          <h3 className="text-base font-extrabold uppercase tracking-tight">
+                            {eIdx + 1}. {entry.exerciseNameSnapshot}
+                          </h3>
+                          {entry.exerciseId && lastLoads[entry.exerciseId] && (
+                            <div className="text-xs text-muted-foreground tabular-metrics">
+                              Última marca: {lastLoads[entry.exerciseId]}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {ex && (ex.youtubeVideoId || ex.fallbackMediaUrl) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setVideoModalExercise(ex)}
+                              className="h-7 text-xs gap-1"
+                            >
+                              <Video className="h-3.5 w-3.5" /> Video
+                            </Button>
+                          )}
+                          {ex && ex.alternativeExerciseIds.length > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setSubstituteEntryIdx(eIdx)}
+                              className="h-7 text-xs"
+                            >
+                              Cambiar
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {board && (
+                        <TacticalBoardCanvas
+                          title={board.title}
+                          pitchType={board.pitchType}
+                          steps={board.steps}
+                          durationPerStepMs={board.durationPerStepMs}
+                          editable={false}
+                        />
+                      )}
+
+                      <div className="divide-y divide-border">
+                        {entry.sets.map((s, sIdx) => {
+                          const prescribedRest =
+                            meta?.item.sets[sIdx]?.restSec ?? 60;
+                          return (
+                            <div
+                              key={s.setNumber}
+                              className="grid grid-cols-12 items-center gap-2 py-2"
+                            >
+                              <span className="col-span-2 text-xs font-bold tabular-metrics text-muted-foreground">
+                                S{s.setNumber}
+                              </span>
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={s.actualWeight ?? ""}
+                                onChange={(e) =>
+                                  updateLoggedSet(eIdx, sIdx, {
+                                    actualWeight: e.target.value
+                                      ? Number(e.target.value)
+                                      : null,
+                                  })
+                                }
+                                placeholder="kg"
+                                className="col-span-4 rounded-lg border border-input bg-secondary px-2 py-1 text-center text-xs font-bold tabular-metrics"
+                              />
+                              <input
+                                value={
+                                  s.actualTimeSec
+                                    ? `${s.actualTimeSec}s`
+                                    : s.actualReps ?? ""
+                                }
+                                onChange={(e) =>
+                                  updateLoggedSet(eIdx, sIdx, {
+                                    actualReps: e.target.value,
+                                  })
+                                }
+                                placeholder="Reps"
+                                className="col-span-4 rounded-lg border border-input bg-secondary px-2 py-1 text-center text-xs font-bold tabular-metrics"
+                              />
+                              <div className="col-span-2 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateLoggedSet(
+                                      eIdx,
+                                      sIdx,
+                                      { completed: !s.completed },
+                                      !s.completed ? prescribedRest : null
+                                    )
+                                  }
+                                  className="h-8 w-8 rounded-full flex items-center justify-center transition-colors"
+                                  style={{
+                                    backgroundColor: s.completed
+                                      ? "var(--brand-accent)"
+                                      : "transparent",
+                                    color: s.completed
+                                      ? "var(--brand-accent-fg)"
+                                      : "var(--muted-foreground)",
+                                    border: s.completed
+                                      ? "1.5px solid var(--brand-accent)"
+                                      : "1.5px solid var(--input)",
+                                  }}
+                                >
+                                  <Check className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* STAGE 3: PRE-FINISH REVIEW & CONFIRMATION */}
+        {!lockBlockedMessage && stage === "review" && (
+          <div className="space-y-5">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-brand-accent">
+                Confirmación previa al cierre
+              </div>
+              <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+                RESUMEN DE LA SESIÓN
+              </h1>
+              <p className="text-xs text-muted-foreground mt-1">
+                Revisá los datos registrados antes de completar definitivamente.
+                Una vez cerrada, las series quedan inmutables (podrás agregar
+                notas posteriores en tu historial).
+              </p>
+            </div>
+
+            {/* Clean Telemetry Strip */}
+            <div className="rounded-2xl border border-border bg-card grid grid-cols-3 divide-x divide-border">
+              <div className="p-4">
+                <div className="text-xs text-muted-foreground">Duración</div>
+                <div className="text-xl font-black tabular-metrics mt-1">
+                  {formatClock(elapsedSec)}
+                </div>
+              </div>
+              <div className="p-4">
+                <div className="text-xs text-muted-foreground">Series ok</div>
+                <div className="text-xl font-black tabular-metrics mt-1">
+                  {summaryStats.completedSets} / {summaryStats.totalSets}
+                </div>
+              </div>
+              <div className="p-4">
+                <div className="text-xs text-muted-foreground">Volumen</div>
+                <div className="text-xl font-black tabular-metrics mt-1">
+                  {summaryStats.totalVolumeKg} kg
+                </div>
+              </div>
+            </div>
+
+            {/* Optional Free Feedback with Suggested Topics */}
+            <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Comentario para el entrenador (opcional)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {FEEDBACK_CHIPS.map((topic) => (
+                  <button
+                    key={topic}
+                    type="button"
+                    onClick={() =>
+                      setFeedback((prev) =>
+                        prev ? `${prev}\n• ${topic}: ` : `• ${topic}: `
+                      )
+                    }
+                    className="text-xs px-2.5 py-1 rounded-lg border border-border text-muted-foreground hover:text-foreground"
+                  >
+                    + {topic}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                placeholder="Escribí libremente cómo sentiste la sesión..."
+                className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setStage("active")}
+                className="rounded-full px-5"
+              >
+                ← Volver a editar series
+              </Button>
+              <Button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmFinish}
+                className="rounded-full px-6 h-11 font-extrabold uppercase tracking-wider"
+              >
+                {submitting ? "Guardando..." : "Confirmar y completar"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Persistent Rest Timer Bar (Visible in BOTH active views) */}
+      {stage === "active" && (
+        <div
+          className="fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur-md px-4 py-3"
+          style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
+        >
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs uppercase tracking-wider text-muted-foreground">
+                Descanso
+              </div>
+              <div
+                className="text-2xl font-black tabular-metrics leading-none mt-0.5"
+                style={{
+                  color:
+                    restRemainingSec > 0
+                      ? "var(--brand-accent)"
+                      : "var(--muted-foreground)",
+                }}
+              >
+                {formatClock(restRemainingSec)}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setRestRemainingSec((s) => Math.max(0, s - 15))
+                }
+                className="text-xs h-9"
+              >
+                -15s
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setRestRemainingSec((s) => s + 15)}
+                className="text-xs h-9"
+              >
+                +15s
+              </Button>
+              {restRemainingSec > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setRestRemainingSec(0)}
+                  className="rounded-full text-xs font-bold h-9 px-4"
+                >
+                  Saltar
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setRestRemainingSec(60)}
+                  className="rounded-full text-xs h-9 px-3 gap-1"
+                >
+                  <Play className="h-3 w-3" /> 60s
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Modal for Full-Routine View */}
+      {videoModalExercise && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-xl font-extrabold uppercase">
+                {videoModalExercise.name}
+              </h3>
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={() => setVideoModalExercise(null)}
+                className="h-8 w-8"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <YouTubeFacade
+              videoId={videoModalExercise.youtubeVideoId}
+              title={videoModalExercise.name}
+              startSec={videoModalExercise.youtubeStartSec}
+              endSec={videoModalExercise.youtubeEndSec}
+              fallbackMediaUrl={videoModalExercise.fallbackMediaUrl}
+            />
+            {videoModalExercise.technicalCues && (
+              <p className="text-xs text-muted-foreground border-l-2 border-brand-accent pl-3">
+                {videoModalExercise.technicalCues}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Approved Alternative Exercise Modal */}
+      {substituteEntryIdx !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-xl font-extrabold uppercase">
+                ALTERNATIVAS APROBADAS
+              </h3>
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={() => setSubstituteEntryIdx(null)}
+                className="h-8 w-8"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="divide-y divide-border">
+              {(
+                exercisesMap.get(entries[substituteEntryIdx]?.exerciseId || "")
+                  ?.alternativeExerciseIds ?? []
+              ).map((altId) => {
+                const alt = exercisesMap.get(altId);
+                if (!alt) return null;
+                return (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() =>
+                      handleSubstituteExercise(substituteEntryIdx, alt)
+                    }
+                    className="w-full py-3 text-left text-sm font-semibold hover:text-brand-accent transition-colors"
+                  >
+                    {alt.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

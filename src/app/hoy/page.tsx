@@ -1,0 +1,431 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { collection, getDocs, query, where } from "firebase/firestore";
+import { Check, WifiOff } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { AppShell } from "@/components/layout/AppShell";
+import {
+  formatWeekRangeLabel,
+  getSantiagoTodayIso,
+  getWeekDays,
+  getWeekStartMonday,
+} from "@/lib/date/santiago";
+import { getFirebaseDb } from "@/lib/firebase/client";
+import type { ScheduledSessionDoc } from "@/types/routine";
+
+export default function ClientTodayPage() {
+  const { profile, coachBranding } = useAuth();
+  const [todayIso, setTodayIso] = useState<string>("2026-01-05");
+  const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
+  const [selectedDate, setSelectedDate] = useState<string>("2026-01-05");
+  const [weekSessions, setWeekSessions] = useState<ScheduledSessionDoc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [isOffline, setIsOffline] = useState(false);
+
+  const currentWeekStart = useMemo(
+    () => getWeekStartMonday(todayIso),
+    [todayIso]
+  );
+  const weekDays = useMemo(
+    () => getWeekDays(currentWeekStart, todayIso),
+    [currentWeekStart, todayIso]
+  );
+
+  useEffect(() => {
+    const sync = () => setIsOffline(!navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+    async function loadCurrentWeek() {
+      const realToday = getSantiagoTodayIso();
+      const realWeekStart = getWeekStartMonday(realToday);
+      const nowMs = Date.now();
+      if (!cancelled) {
+        setTodayIso(realToday);
+        setSelectedDate((prev) => (prev === "2026-01-05" ? realToday : prev));
+        setLoadedAtMs(nowMs);
+      }
+
+      try {
+        const db = getFirebaseDb();
+        // Strictly queries ONLY current week (`America/Santiago`), unlocking Mondays at 00:00
+        const snap = await getDocs(
+          query(
+            collection(db, "scheduledSessions"),
+            where("clientId", "==", profile!.uid),
+            where("weekStartDate", "==", realWeekStart)
+          )
+        );
+        if (!cancelled) {
+          const list = snap.docs
+            .map((d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id }))
+            .sort((a, b) => a.order - b.order);
+          setWeekSessions(list);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void loadCurrentWeek();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile]);
+
+  const selectedDayInfo =
+    weekDays.find((d) => d.dateIso === selectedDate) ?? weekDays[0];
+  const daySessions = weekSessions.filter((s) => s.date === selectedDate);
+  const completedWeekCount = weekSessions.filter(
+    (s) => s.type !== "rest" && s.status === "completed"
+  ).length;
+  const totalTrainingWeekCount = weekSessions.filter(
+    (s) => s.type !== "rest"
+  ).length;
+
+  const whatsappClean = coachBranding?.whatsappNumber?.replace(/[^\d]/g, "");
+
+  return (
+    <AppShell allowedRoles={["client"]}>
+      <div className="space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+              Semana actual · {formatWeekRangeLabel(currentWeekStart)}
+              {isOffline && (
+                <span className="inline-flex items-center gap-1 text-destructive">
+                  <WifiOff className="h-3.5 w-3.5" /> Sin conexión
+                </span>
+              )}
+            </div>
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+              {selectedDayInfo.label} {selectedDayInfo.dayNumber} · PROGRAMACIÓN
+            </h1>
+          </div>
+          <div className="text-xs font-semibold text-muted-foreground tabular-metrics">
+            Cumplimiento semanal:{" "}
+            <span className="text-brand-accent">
+              {completedWeekCount} / {totalTrainingWeekCount}
+            </span>
+          </div>
+        </div>
+
+        {/* Mon-Sun Weekly Strip with Completion Rings */}
+        <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+          {weekDays.map((day) => {
+            const dSessions = weekSessions.filter(
+              (s) => s.date === day.dateIso
+            );
+            const hasTraining = dSessions.some((s) => s.type !== "rest");
+            const allDone =
+              hasTraining &&
+              dSessions
+                .filter((s) => s.type !== "rest")
+                .every((s) => s.status === "completed");
+            const isMissed =
+              day.isPast && hasTraining && !allDone;
+            const isRest =
+              dSessions.length > 0 && dSessions.every((s) => s.type === "rest");
+            const isSelected = day.dateIso === selectedDate;
+
+            let ringStyle: React.CSSProperties = {
+              border: "1.5px solid var(--border)",
+              color: "var(--muted-foreground)",
+            };
+            if (allDone) {
+              ringStyle = {
+                backgroundColor: "var(--brand-accent)",
+                color: "var(--brand-accent-fg)",
+                border: "1.5px solid var(--brand-accent)",
+              };
+            } else if (day.isToday) {
+              ringStyle = {
+                border: "2px solid var(--brand-accent)",
+                color: "var(--foreground)",
+              };
+            } else if (isMissed) {
+              ringStyle = {
+                border: "1.5px solid var(--destructive)",
+                color: "var(--destructive)",
+              };
+            } else if (isRest) {
+              ringStyle = {
+                border: "1.5px dashed var(--border)",
+                color: "var(--muted-foreground)",
+              };
+            }
+
+            return (
+              <button
+                key={day.dateIso}
+                type="button"
+                onClick={() => setSelectedDate(day.dateIso)}
+                className="flex flex-col items-center gap-1.5 py-2 rounded-xl transition-colors"
+                style={{
+                  backgroundColor: isSelected
+                    ? "var(--secondary)"
+                    : "transparent",
+                }}
+              >
+                <span
+                  className="text-xs font-semibold"
+                  style={{
+                    color: isSelected
+                      ? "var(--foreground)"
+                      : "var(--muted-foreground)",
+                  }}
+                >
+                  {day.label}
+                </span>
+                <span
+                  className="h-9 w-9 rounded-full flex items-center justify-center text-xs font-bold tabular-metrics"
+                  style={ringStyle}
+                >
+                  {allDone ? <Check className="h-4 w-4" /> : day.dayNumber}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Stacked Sessions + PC Right Summary Column */}
+        {loading ? (
+          <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
+            Cargando programación...
+          </div>
+        ) : weekSessions.length === 0 ? (
+          <div className="rounded-2xl border border-border bg-card p-6 sm:p-8 space-y-4">
+            <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              Sin sesiones asignadas
+            </div>
+            <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
+              TU ENTRENADOR ESTÁ PREPARANDO TU SEMANA
+            </h2>
+            <p className="text-sm text-muted-foreground max-w-md leading-relaxed">
+              Apenas se publiquen tus rutinas de esta semana, aparecerán aquí.
+            </p>
+            {whatsappClean && (
+              <a
+                href={`https://wa.me/${whatsappClean}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-5 text-xs font-bold uppercase tracking-wider"
+              >
+                Consultar por WhatsApp
+              </a>
+            )}
+          </div>
+        ) : daySessions.length === 0 ? (
+          <div className="rounded-2xl border border-border bg-card p-6 space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              {selectedDayInfo.label} {selectedDayInfo.dayNumber}
+            </div>
+            <h2 className="font-display text-2xl font-extrabold uppercase">
+              SIN SESIONES PROGRAMADAS ESTE DÍA
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Tocá otro día en la barra semanal superior para ver tus demás
+              sesiones de esta semana.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 space-y-4">
+              {daySessions.map((sess) => {
+                const preCount =
+                  sess.phases
+                    .find((p) => p.phase === "pre")
+                    ?.blocks.reduce((a, b) => a + b.items.length, 0) ?? 0;
+                const mainCount =
+                  sess.phases
+                    .find((p) => p.phase === "main")
+                    ?.blocks.reduce((a, b) => a + b.items.length, 0) ?? 0;
+                const postCount =
+                  sess.phases
+                    .find((p) => p.phase === "post")
+                    ?.blocks.reduce((a, b) => a + b.items.length, 0) ?? 0;
+
+                const isCoachLocked =
+                  Boolean(sess.activeLock) &&
+                  sess.activeLock?.lockedByUid !== profile?.uid &&
+                  loadedAtMs > 0 &&
+                  loadedAtMs -
+                    Date.parse(sess.activeLock?.heartbeatAt || "1970-01-01") <
+                    15 * 60 * 1000;
+
+                const isMissed =
+                  selectedDayInfo.isPast &&
+                  sess.type !== "rest" &&
+                  sess.status !== "completed";
+
+                return (
+                  <article
+                    key={sess.id}
+                    className="rounded-2xl border border-border bg-card p-5 space-y-4"
+                  >
+                    <div className="flex items-center justify-between text-xs uppercase tracking-wider font-semibold">
+                      <span
+                        className="flex items-center gap-2"
+                        style={{
+                          color:
+                            sess.type === "tactical"
+                              ? "var(--brand-complementary)"
+                              : sess.type === "rest"
+                              ? "var(--muted-foreground)"
+                              : "var(--brand-accent)",
+                        }}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{
+                            backgroundColor:
+                              sess.type === "tactical"
+                                ? "var(--brand-complementary)"
+                                : sess.type === "rest"
+                                ? "var(--muted-foreground)"
+                                : "var(--brand-accent)",
+                          }}
+                        />
+                        {sess.type === "rest"
+                          ? "Descanso / Recuperación"
+                          : sess.focusTags.length > 0
+                          ? sess.focusTags.join(" · ")
+                          : sess.type === "tactical"
+                          ? "Táctica · Cancha"
+                          : "Entrenamiento"}
+                      </span>
+                      <span className="tabular-metrics text-muted-foreground">
+                        {sess.status === "completed"
+                          ? "Completada"
+                          : isMissed
+                          ? "No completada"
+                          : sess.estimatedMinutes
+                          ? `${sess.estimatedMinutes} min`
+                          : ""}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h2 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
+                        {sess.title}
+                      </h2>
+                      {sess.coachNotes && (
+                        <p className="text-xs text-muted-foreground mt-2 leading-relaxed">
+                          {sess.coachNotes}
+                        </p>
+                      )}
+                    </div>
+
+                    {sess.type !== "rest" && (
+                      <div className="grid grid-cols-3 pt-3 border-t border-border divide-x divide-border text-xs">
+                        <div className="pr-3">
+                          <div className="uppercase tracking-wider text-muted-foreground">
+                            Pre
+                          </div>
+                          <div className="font-bold tabular-metrics mt-0.5">
+                            {preCount} ítem(s)
+                          </div>
+                        </div>
+                        <div className="px-3">
+                          <div className="uppercase tracking-wider text-muted-foreground">
+                            Entreno
+                          </div>
+                          <div className="font-bold tabular-metrics mt-0.5">
+                            {mainCount} ítem(s)
+                          </div>
+                        </div>
+                        <div className="pl-3">
+                          <div className="uppercase tracking-wider text-muted-foreground">
+                            Post
+                          </div>
+                          <div className="font-bold tabular-metrics mt-0.5">
+                            {postCount} ítem(s)
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {sess.type !== "rest" && (
+                      <>
+                        {isCoachLocked ? (
+                          <div className="text-xs text-muted-foreground border-l-2 border-brand-accent pl-3 py-1">
+                            Tu entrenador está dirigiendo y registrando esta
+                            sesión en vivo.
+                          </div>
+                        ) : (
+                          <Link
+                            href={`/entrenar/${sess.id}`}
+                            className="inline-flex w-full h-11 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg text-xs font-extrabold uppercase tracking-wider"
+                          >
+                            {sess.status === "completed"
+                              ? "Revisar sesión"
+                              : isMissed
+                              ? "Completar sesión pendiente"
+                              : "Ver sesión e iniciar"}
+                          </Link>
+                        )}
+                      </>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* PC Right Column: Quick Exercise Summary of the Day */}
+            <aside className="hidden lg:block lg:col-span-5">
+              <div className="rounded-2xl border border-border bg-card p-5 space-y-3 sticky top-6">
+                <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                  Ejercicios programados ({selectedDayInfo.label}{" "}
+                  {selectedDayInfo.dayNumber})
+                </div>
+                <div className="divide-y divide-border text-xs">
+                  {daySessions.flatMap((s) =>
+                    s.phases.flatMap((p) =>
+                      p.blocks.flatMap((b) =>
+                        b.items.map((it) => {
+                          const s0 = it.sets[0];
+                          return (
+                            <div
+                              key={it.id}
+                              className="py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <span className="font-semibold truncate">
+                                {it.exerciseNameSnapshot}
+                              </span>
+                              <span className="tabular-metrics text-muted-foreground shrink-0">
+                                {it.itemType === "tactical_board"
+                                  ? "Pizarra"
+                                  : `${it.sets.length}×${
+                                      s0?.targetReps ||
+                                      (s0?.targetTimeSec
+                                        ? `${s0.targetTimeSec}s`
+                                        : "—")
+                                    }`}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )
+                    )
+                  )}
+                </div>
+              </div>
+            </aside>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

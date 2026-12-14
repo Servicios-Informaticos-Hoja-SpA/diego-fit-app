@@ -1,0 +1,886 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Diego Fit App (Multi-Tenant White-Label PWA)
+// ===============================================================
+//
+// Custom Claims (Firebase Auth token, managed exclusively via Admin SDK):
+//   - request.auth.token.role: 'master' | 'coach' | 'client'
+//   - request.auth.token.coachId: string | null
+//   - request.auth.token.active: bool
+//
+// Collection: users/{uid}
+//   - uid: string (required, immutable)
+//   - role: 'master' | 'coach' | 'client' (required, immutable)
+//   - coachId: string | null (required, immutable)
+//   - active: bool (required, immutable via client SDK)
+//   - email: string (required, immutable)
+//   - firstName: string (required, 1..80)
+//   - lastName: string (required, 1..80)
+//   - phone: string | null (optional, <= 30)
+//   - photoUrl: string | null (optional, URL <= 1000)
+//   - mustChangePassword: bool (required)
+//   - onboardingCompleted: bool (required)
+//   - tourCompleted: bool (required)
+//   - preferredUnit: 'kg' | 'lb' (required)
+//   - preferredTheme: 'dark' | 'light' (required)
+//   - autoPlayVideos: bool (optional)
+//   - branding: map (optional, coach/master white-label branding)
+//   - subscription: map (optional, immutable via client SDK)
+//   - clientProfile: map (optional; clientProfile.goal is read-only for clients)
+//   - paymentReminder: map (optional, immutable for clients)
+//   - createdAt: timestamp | ISO string (required, immutable)
+//   - updatedAt: timestamp | ISO string (required)
+//
+// Subcollection: users/{uid}/privateCoachNotes/{noteId}
+//   - Strictly denied for clients; visible to master & assigned coach only.
+//   - Fields: id?, authorId (immutable), content (1..5000), category?, pinned?, createdAt (immutable), updatedAt?
+//
+// Subcollection: users/{uid}/sharedNotes/{noteId}
+//   - Visible to active client, assigned coach, and master.
+//   - Fields: id?, scope?, refId?, authorId (immutable), authorRole (immutable), authorName?, content (1..3000), createdAt (immutable), updatedAt?
+//
+// Subcollection: users/{uid}/bodyMetrics/{metricId}
+//   - Visible/writable by active client & assigned coach; read-only for master oversight. No delete.
+//   - Fields: id?, date (YYYY-MM-DD), weightKg (20..350), bodyFatPct?, waistCm?, chestCm?, armCm?, thighCm?, notes?, recordedBy (immutable), createdAt? (immutable), updatedAt?
+//
+// Collection: exercises/{exerciseId}
+//   - Unified global + personal library. Soft-archive only (delete denied).
+//   - Fields: id?, scope ('global'|'personal'), ownerCoachId (string|null), clonedFromId?, archived (bool),
+//             name (1..160), aliases?, primaryMuscle, secondaryMuscles?, equipment?, movementPattern?,
+//             category, defaultMetricType, difficulty?, unilateral (bool), instructions (<= 5000),
+//             technicalCues?, youtubeUrl?, youtubeVideoId?, youtubeStartSec?, youtubeEndSec?,
+//             fallbackMediaUrl?, alternativeExerciseIds?, source ('manual'|'api_ninjas'), externalSourceId?,
+//             createdAt (immutable), updatedAt
+//
+// Collection: tacticalBoards/{boardId}
+//   - Football tactical boards owned by a coach/master; readable by their active clients & master.
+//   - Fields: id?, coachId (immutable), title (1..160), description?, pitchType ('full'|'half'),
+//             durationPerStepMs (200..30000), steps (1..50), tags?, createdAt (immutable), updatedAt
+//
+// Collection: templates/{templateId}
+//   - Reusable block/routine/day/week templates owned by a coach/master.
+//   - Fields: id?, coachId (immutable), kind ('block'|'routine'|'day'|'week'), name (1..160),
+//             description?, focusTags?, estimatedMinutes?, phases?, days?, block?, payload?,
+//             createdAt (immutable), updatedAt
+//
+// Collection: scheduledSessions/{sessionId}
+//   - Assigned sessions per calendar date; clients may only update status, activeLock, updatedAt.
+//   - Fields: id?, coachId (immutable), clientId (immutable), date (YYYY-MM-DD), weekStartDate (YYYY-MM-DD),
+//             order (0..100), type ('training'|'tactical'|'rest'), title (1..160), estimatedMinutes?,
+//             focusTags?, coverImageUrl?, coachNotes?, sourceTemplateId?, phases (<= 10),
+//             status ('scheduled'|'in_progress'|'completed'|'missed'), activeLock?, createdAt (immutable), updatedAt
+//
+// Collection: workoutLogs/{logId}
+//   - Immutable completed workout records; only postNotes and updatedAt may be updated. No delete.
+//   - Fields: id?, sessionId, clientId, coachId, scheduledDate (YYYY-MM-DD), completedAt,
+//             completedByUid, completedByRole, durationSec?, totalVolumeKg?, entries (<= 100),
+//             clientFeedback?, postNotes? (<= 50), createdAt?, updatedAt?
+//
+// Collection: notifications/{notificationId}
+//   - In-app notifications per recipientUid; recipient may only update read & updatedAt. No delete.
+//   - Fields: id?, recipientUid, type, title (1..160), body (1..1000), read (bool), link?, createdAt, updatedAt?
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Global Auth & Multi-Tenant Role Helpers
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && request.auth.token.active == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
+    function isMaster() {
+      return isActiveUser() && request.auth.token.role == 'master';
+    }
+
+    function isCoach() {
+      return isActiveUser() && request.auth.token.role == 'coach';
+    }
+
+    function isClient() {
+      return isActiveUser() && request.auth.token.role == 'client';
+    }
+
+    function isClientCoachActive() {
+      return request.auth.token.coachId is string
+        && request.auth.token.coachId.size() > 0
+        && get(/databases/$(database)/documents/users/$(request.auth.token.coachId)).data.active == true;
+    }
+
+    function isActiveClient() {
+      return isClient() && isClientCoachActive();
+    }
+
+    function isAssignedCoachOf(targetUid) {
+      return get(/databases/$(database)/documents/users/$(targetUid)).data.coachId == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Generic Field & Type Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == resource.data.uid;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isValidNullableString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url, maxLen) {
+      return url is string
+        && url.size() <= maxLen
+        && (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidNullableUrl(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] == ''
+        || isValidUrl(data[field], maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 254
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidYmd(val) {
+      return val is string && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidNullableYmd(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] == ''
+        || isValidYmd(data[field]);
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp
+        || (val is string && val.size() >= 10 && val.size() <= 40);
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || isValidTimestamp(data[field]);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data)
+        || (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidNullableNumberRange(data, field, minVal, maxVal) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidBrandingMap(branding) {
+      return branding is map
+        && hasOnlyAllowedFields(branding, [
+          'brandName', 'logoUrl', 'accentHex', 'bio', 'instagramHandle', 'whatsappNumber'
+        ])
+        && isNonEmptyString(branding.brandName, 60)
+        && isValidNullableUrl(branding, 'logoUrl', 1000)
+        && branding.accentHex is string
+        && branding.accentHex.matches('^#[0-9a-fA-F]{6}$')
+        && isValidNullableString(branding, 'bio', 400)
+        && isValidNullableString(branding, 'instagramHandle', 60)
+        && isValidNullableString(branding, 'whatsappNumber', 30);
+    }
+
+    function isValidClientProfileMap(profile) {
+      return profile is map
+        && hasOnlyAllowedFields(profile, [
+          'birthDate', 'gender', 'heightCm', 'initialWeightKg', 'goal', 'injuriesNotes'
+        ])
+        && isValidNullableYmd(profile, 'birthDate')
+        && isValidNullableString(profile, 'gender', 30)
+        && isValidNullableNumberRange(profile, 'heightCm', 80, 250)
+        && isValidNullableNumberRange(profile, 'initialWeightKg', 20, 300)
+        && isValidNullableString(profile, 'goal', 240)
+        && isValidNullableString(profile, 'injuriesNotes', 1000);
+    }
+
+    function isValidPaymentReminderMap(pr) {
+      return pr is map
+        && hasOnlyAllowedFields(pr, [
+          'enabled', 'planType', 'amount', 'currency', 'nextDueDate', 'reminderDaysBefore'
+        ])
+        && pr.enabled is bool
+        && pr.planType in ['mensual', 'semestral', 'anual', 'por_clase']
+        && isValidNullableNumberRange(pr, 'amount', 0, 100000000)
+        && isValidNullableString(pr, 'currency', 8)
+        && isValidNullableYmd(pr, 'nextDueDate')
+        && isValidNullableNumberRange(pr, 'reminderDaysBefore', 0, 30);
+    }
+
+    function isValidSubscriptionMap(sub) {
+      return sub is map
+        && hasOnlyAllowedFields(sub, [
+          'period', 'amount', 'currency', 'nextDueDate', 'notes'
+        ])
+        && sub.period in ['mensual', 'semestral', 'anual']
+        && isValidNullableNumberRange(sub, 'amount', 0, 100000000)
+        && isValidNullableString(sub, 'currency', 8)
+        && isValidNullableYmd(sub, 'nextDueDate')
+        && isValidNullableString(sub, 'notes', 500);
+    }
+
+    function isValidUserDoc(data) {
+      return hasOnlyAllowedFields(data, [
+          'uid', 'role', 'coachId', 'active', 'email', 'firstName', 'lastName',
+          'phone', 'photoUrl', 'mustChangePassword', 'onboardingCompleted',
+          'tourCompleted', 'preferredUnit', 'preferredTheme', 'autoPlayVideos',
+          'branding', 'subscription', 'clientProfile', 'paymentReminder',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'uid', 'role', 'coachId', 'active', 'email', 'firstName', 'lastName',
+          'mustChangePassword', 'onboardingCompleted', 'tourCompleted',
+          'preferredUnit', 'preferredTheme', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.uid, 128)
+        && data.role in ['master', 'coach', 'client']
+        && (data.coachId == null || isNonEmptyString(data.coachId, 128))
+        && data.active is bool
+        && isValidEmail(data.email)
+        && isNonEmptyString(data.firstName, 80)
+        && isNonEmptyString(data.lastName, 80)
+        && isValidNullableString(data, 'phone', 30)
+        && isValidNullableUrl(data, 'photoUrl', 1000)
+        && data.mustChangePassword is bool
+        && data.onboardingCompleted is bool
+        && data.tourCompleted is bool
+        && data.preferredUnit in ['kg', 'lb']
+        && data.preferredTheme in ['dark', 'light']
+        && (!('autoPlayVideos' in data) || data.autoPlayVideos is bool)
+        && (!('branding' in data) || data.branding == null || isValidBrandingMap(data.branding))
+        && (!('subscription' in data) || data.subscription == null || isValidSubscriptionMap(data.subscription))
+        && (!('clientProfile' in data) || data.clientProfile == null || isValidClientProfileMap(data.clientProfile))
+        && (!('paymentReminder' in data) || data.paymentReminder == null || isValidPaymentReminderMap(data.paymentReminder))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isClientGoalUnchanged() {
+      let oldGoal = ('clientProfile' in resource.data
+          && resource.data.clientProfile is map
+          && 'goal' in resource.data.clientProfile)
+        ? resource.data.clientProfile.goal
+        : null;
+      let newGoal = ('clientProfile' in request.resource.data
+          && request.resource.data.clientProfile is map
+          && 'goal' in request.resource.data.clientProfile)
+        ? request.resource.data.clientProfile.goal
+        : null;
+      return oldGoal == newGoal;
+    }
+
+    function isValidPrivateCoachNote(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'authorId', 'content', 'category', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, ['authorId', 'content', 'createdAt'])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.authorId, 128)
+        && isNonEmptyString(data.content, 5000)
+        && isValidNullableString(data, 'category', 50)
+        && (!('pinned' in data) || data.pinned is bool)
+        && isValidTimestamp(data.createdAt)
+        && isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSharedNote(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'scope', 'refId', 'authorId', 'authorRole', 'authorName',
+          'content', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, ['authorId', 'authorRole', 'content', 'createdAt'])
+        && isValidNullableString(data, 'id', 128)
+        && (!('scope' in data) || data.scope in ['general', 'routine', 'exercise', 'session'])
+        && isValidNullableString(data, 'refId', 128)
+        && isNonEmptyString(data.authorId, 128)
+        && data.authorRole in ['master', 'coach', 'client']
+        && isValidNullableString(data, 'authorName', 160)
+        && isNonEmptyString(data.content, 3000)
+        && isValidTimestamp(data.createdAt)
+        && isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidBodyMetric(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'date', 'weightKg', 'bodyFatPct', 'waistCm', 'chestCm',
+          'armCm', 'thighCm', 'notes', 'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, ['date', 'weightKg', 'recordedBy'])
+        && isValidNullableString(data, 'id', 128)
+        && isValidYmd(data.date)
+        && data.weightKg is number && data.weightKg >= 20 && data.weightKg <= 350
+        && isValidNullableNumberRange(data, 'bodyFatPct', 1, 70)
+        && isValidNullableNumberRange(data, 'waistCm', 10, 250)
+        && isValidNullableNumberRange(data, 'chestCm', 10, 250)
+        && isValidNullableNumberRange(data, 'armCm', 10, 120)
+        && isValidNullableNumberRange(data, 'thighCm', 10, 160)
+        && isValidNullableString(data, 'notes', 1000)
+        && isNonEmptyString(data.recordedBy, 128)
+        && isValidOptionalTimestamp(data, 'createdAt')
+        && isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExercise(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'scope', 'ownerCoachId', 'clonedFromId', 'archived', 'name',
+          'aliases', 'primaryMuscle', 'secondaryMuscles', 'equipment',
+          'movementPattern', 'category', 'defaultMetricType', 'difficulty',
+          'unilateral', 'instructions', 'technicalCues', 'youtubeUrl',
+          'youtubeVideoId', 'youtubeStartSec', 'youtubeEndSec',
+          'fallbackMediaUrl', 'alternativeExerciseIds', 'source',
+          'externalSourceId', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'scope', 'ownerCoachId', 'archived', 'name', 'primaryMuscle',
+          'category', 'defaultMetricType', 'unilateral', 'instructions',
+          'source', 'createdAt', 'updatedAt'
+        ])
+        && isValidNullableString(data, 'id', 128)
+        && data.scope in ['global', 'personal']
+        && (data.ownerCoachId == null || isNonEmptyString(data.ownerCoachId, 128))
+        && isValidNullableString(data, 'clonedFromId', 128)
+        && data.archived is bool
+        && isNonEmptyString(data.name, 160)
+        && isValidOptionalList(data, 'aliases', 20)
+        && isNonEmptyString(data.primaryMuscle, 60)
+        && isValidOptionalList(data, 'secondaryMuscles', 10)
+        && isValidOptionalList(data, 'equipment', 15)
+        && (!('movementPattern' in data) || data.movementPattern == null
+            || data.movementPattern in [
+              'empuje', 'traccion', 'bisagra', 'rodilla', 'core',
+              'locomocion', 'agilidad', 'movilidad', 'pliometria'
+            ])
+        && data.category in ['fuerza', 'movilidad', 'funcional', 'futbol', 'cardio', 'tactica']
+        && data.defaultMetricType in ['weight_reps', 'reps_only', 'time', 'weight_time', 'distance_time']
+        && (!('difficulty' in data) || data.difficulty == null
+            || data.difficulty in ['principiante', 'intermedio', 'avanzado'])
+        && data.unilateral is bool
+        && data.instructions is string && data.instructions.size() <= 5000
+        && isValidNullableString(data, 'technicalCues', 2000)
+        && isValidNullableUrl(data, 'youtubeUrl', 500)
+        && isValidNullableString(data, 'youtubeVideoId', 32)
+        && isValidNullableNumberRange(data, 'youtubeStartSec', 0, 86400)
+        && isValidNullableNumberRange(data, 'youtubeEndSec', 0, 86400)
+        && isValidNullableUrl(data, 'fallbackMediaUrl', 1000)
+        && isValidOptionalList(data, 'alternativeExerciseIds', 20)
+        && data.source in ['manual', 'api_ninjas']
+        && isValidNullableString(data, 'externalSourceId', 160)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTacticalBoard(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'coachId', 'title', 'description', 'pitchType',
+          'durationPerStepMs', 'steps', 'tags', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'coachId', 'title', 'pitchType', 'durationPerStepMs',
+          'steps', 'createdAt', 'updatedAt'
+        ])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.coachId, 128)
+        && isNonEmptyString(data.title, 160)
+        && isValidNullableString(data, 'description', 2000)
+        && data.pitchType in ['full', 'half']
+        && data.durationPerStepMs is number
+        && data.durationPerStepMs >= 200 && data.durationPerStepMs <= 30000
+        && data.steps is list && data.steps.size() >= 1 && data.steps.size() <= 50
+        && isValidOptionalList(data, 'tags', 20)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTemplate(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'coachId', 'kind', 'name', 'description', 'focusTags',
+          'estimatedMinutes', 'phases', 'days', 'block', 'payload',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, ['coachId', 'kind', 'name', 'createdAt', 'updatedAt'])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.coachId, 128)
+        && data.kind in ['block', 'routine', 'day', 'week']
+        && isNonEmptyString(data.name, 160)
+        && isValidNullableString(data, 'description', 2000)
+        && isValidOptionalList(data, 'focusTags', 20)
+        && isValidNullableNumberRange(data, 'estimatedMinutes', 0, 600)
+        && isValidOptionalList(data, 'phases', 10)
+        && isValidOptionalList(data, 'days', 7)
+        && (!('block' in data) || data.block == null || data.block is map)
+        && (!('payload' in data) || data.payload == null || data.payload is map)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActiveLock(lock) {
+      return lock == null || (
+        lock is map
+        && hasOnlyAllowedFields(lock, ['lockedByUid', 'lockedByRole', 'lockedAt', 'heartbeatAt'])
+        && hasRequiredFields(lock, ['lockedByUid', 'lockedByRole', 'lockedAt', 'heartbeatAt'])
+        && isNonEmptyString(lock.lockedByUid, 128)
+        && lock.lockedByRole in ['master', 'coach', 'client']
+        && isValidTimestamp(lock.lockedAt)
+        && isValidTimestamp(lock.heartbeatAt)
+      );
+    }
+
+    function isValidScheduledSession(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'coachId', 'clientId', 'date', 'weekStartDate', 'order',
+          'type', 'title', 'estimatedMinutes', 'focusTags', 'coverImageUrl',
+          'coachNotes', 'sourceTemplateId', 'phases', 'status', 'activeLock',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'coachId', 'clientId', 'date', 'weekStartDate', 'order',
+          'type', 'title', 'phases', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.coachId, 128)
+        && isNonEmptyString(data.clientId, 128)
+        && isValidYmd(data.date)
+        && isValidYmd(data.weekStartDate)
+        && data.order is number && data.order >= 0 && data.order <= 100
+        && data.type in ['training', 'tactical', 'rest']
+        && isNonEmptyString(data.title, 160)
+        && isValidNullableNumberRange(data, 'estimatedMinutes', 0, 600)
+        && isValidOptionalList(data, 'focusTags', 20)
+        && isValidNullableUrl(data, 'coverImageUrl', 1000)
+        && isValidNullableString(data, 'coachNotes', 3000)
+        && isValidNullableString(data, 'sourceTemplateId', 128)
+        && data.phases is list && data.phases.size() <= 10
+        && data.status in ['scheduled', 'in_progress', 'completed', 'missed']
+        && (!('activeLock' in data) || isValidActiveLock(data.activeLock))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClientSessionUpdate() {
+      let lockOk = !('activeLock' in request.resource.data)
+        || request.resource.data.activeLock == null
+        || (request.resource.data.activeLock.lockedByUid == request.auth.uid
+            && request.resource.data.activeLock.lockedByRole == 'client');
+      return request.resource.data.status in ['scheduled', 'in_progress', 'completed']
+        && lockOk;
+    }
+
+    function isValidWorkoutLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'sessionId', 'clientId', 'coachId', 'scheduledDate',
+          'completedAt', 'completedByUid', 'completedByRole', 'durationSec',
+          'totalVolumeKg', 'entries', 'clientFeedback', 'postNotes',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'sessionId', 'clientId', 'coachId', 'scheduledDate',
+          'completedAt', 'completedByUid', 'completedByRole', 'entries'
+        ])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.sessionId, 128)
+        && isNonEmptyString(data.clientId, 128)
+        && isNonEmptyString(data.coachId, 128)
+        && isValidYmd(data.scheduledDate)
+        && isValidTimestamp(data.completedAt)
+        && isNonEmptyString(data.completedByUid, 128)
+        && data.completedByRole in ['master', 'coach', 'client']
+        && isValidNullableNumberRange(data, 'durationSec', 0, 86400)
+        && isValidNullableNumberRange(data, 'totalVolumeKg', 0, 1000000)
+        && data.entries is list && data.entries.size() <= 100
+        && isValidNullableString(data, 'clientFeedback', 3000)
+        && isValidOptionalList(data, 'postNotes', 50)
+        && isValidOptionalTimestamp(data, 'createdAt')
+        && isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidNotification(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'recipientUid', 'type', 'title', 'body', 'read', 'link',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, ['recipientUid', 'type', 'title', 'body', 'read', 'createdAt'])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.recipientUid, 128)
+        && isNonEmptyString(data.type, 60)
+        && isNonEmptyString(data.title, 160)
+        && isNonEmptyString(data.body, 1000)
+        && data.read is bool
+        && isValidNullableString(data, 'link', 500)
+        && isValidTimestamp(data.createdAt)
+        && isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection: users/{uid}
+    // ===============================================================
+    match /users/{uid} {
+      // Self-read allowed even when inactive so the UI can render /cuenta-inactiva.
+      // Clients may also read their assigned coach's doc for white-label branding.
+      allow get: if (isSignedIn() && request.auth.uid == uid)
+        || isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid)
+        || (isClient() && uid == request.auth.token.coachId);
+
+      // Master lists all users; coaches list only their own assigned clients.
+      allow list: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid);
+
+      // User lifecycle (creation & deactivation) is managed exclusively by Admin SDK Route Handlers.
+      allow create, delete: if false;
+
+      // Self-update OR owning coach updating their own client (master has read-only oversight on other coaches' clients).
+      allow update: if isValidUserDoc(request.resource.data)
+        && uidNotModified()
+        && (
+          (
+            isActiveUser()
+            && request.auth.uid == uid
+            && areImmutableFieldsUnchanged([
+              'uid', 'role', 'coachId', 'active', 'email',
+              'subscription', 'paymentReminder', 'createdAt'
+            ])
+            && (
+              resource.data.role != 'client'
+              || (
+                areImmutableFieldsUnchanged(['branding'])
+                && isClientGoalUnchanged()
+              )
+            )
+          )
+          || (
+            (isCoach() || isMaster())
+            && resource.data.role == 'client'
+            && resource.data.coachId == request.auth.uid
+            && areImmutableFieldsUnchanged([
+              'uid', 'role', 'coachId', 'active', 'email',
+              'subscription', 'branding', 'createdAt'
+            ])
+          )
+        );
+
+      // -------------------------------------------------------------
+      // Subcollection: users/{uid}/privateCoachNotes/{noteId}
+      // Strictly denied for clients.
+      // -------------------------------------------------------------
+      match /privateCoachNotes/{noteId} {
+        allow read: if isMaster()
+          || (isCoach() && isAssignedCoachOf(uid));
+
+        allow create: if (isCoach() || isMaster())
+          && isAssignedCoachOf(uid)
+          && request.resource.data.authorId == request.auth.uid
+          && isValidPrivateCoachNote(request.resource.data);
+
+        allow update: if (isCoach() || isMaster())
+          && isAssignedCoachOf(uid)
+          && areImmutableFieldsUnchanged(['authorId', 'createdAt'])
+          && isValidPrivateCoachNote(request.resource.data);
+
+        allow delete: if (isCoach() || isMaster())
+          && isAssignedCoachOf(uid);
+      }
+
+      // -------------------------------------------------------------
+      // Subcollection: users/{uid}/sharedNotes/{noteId}
+      // -------------------------------------------------------------
+      match /sharedNotes/{noteId} {
+        allow read: if (isActiveClient() && request.auth.uid == uid)
+          || isMaster()
+          || (isCoach() && isAssignedCoachOf(uid));
+
+        allow create: if isValidSharedNote(request.resource.data)
+          && (
+            (
+              isActiveClient()
+              && request.auth.uid == uid
+              && request.resource.data.authorId == request.auth.uid
+              && request.resource.data.authorRole == 'client'
+            )
+            || (
+              (isCoach() || isMaster())
+              && isAssignedCoachOf(uid)
+              && request.resource.data.authorId == request.auth.uid
+              && request.resource.data.authorRole == request.auth.token.role
+            )
+          );
+
+        allow update: if isValidSharedNote(request.resource.data)
+          && areImmutableFieldsUnchanged(['authorId', 'authorRole', 'scope', 'refId', 'createdAt'])
+          && (
+            (isActiveClient() && request.auth.uid == uid && resource.data.authorId == request.auth.uid)
+            || ((isCoach() || isMaster()) && isAssignedCoachOf(uid) && resource.data.authorId == request.auth.uid)
+          );
+
+        allow delete: if (isActiveClient() && request.auth.uid == uid && resource.data.authorId == request.auth.uid)
+          || ((isCoach() || isMaster()) && isAssignedCoachOf(uid) && resource.data.authorId == request.auth.uid);
+      }
+
+      // -------------------------------------------------------------
+      // Subcollection: users/{uid}/bodyMetrics/{metricId}
+      // -------------------------------------------------------------
+      match /bodyMetrics/{metricId} {
+        allow read: if (isActiveClient() && request.auth.uid == uid)
+          || isMaster()
+          || (isCoach() && isAssignedCoachOf(uid));
+
+        allow create: if isValidBodyMetric(request.resource.data)
+          && request.resource.data.recordedBy == request.auth.uid
+          && (
+            (isActiveClient() && request.auth.uid == uid)
+            || ((isCoach() || isMaster()) && isAssignedCoachOf(uid))
+          );
+
+        allow update: if isValidBodyMetric(request.resource.data)
+          && areImmutableFieldsUnchanged(['recordedBy', 'createdAt'])
+          && (
+            (isActiveClient() && request.auth.uid == uid)
+            || ((isCoach() || isMaster()) && isAssignedCoachOf(uid))
+          );
+
+        allow delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // Collection: exercises/{exerciseId}
+    // ===============================================================
+    match /exercises/{exerciseId} {
+      allow read: if isMaster()
+        || (isCoach() && (resource.data.scope == 'global' || resource.data.ownerCoachId == request.auth.uid))
+        || (isActiveClient() && (resource.data.scope == 'global' || resource.data.ownerCoachId == request.auth.token.coachId));
+
+      allow create: if isValidExercise(request.resource.data)
+        && (
+          (
+            isMaster()
+            && (
+              (request.resource.data.scope == 'global' && request.resource.data.ownerCoachId == null)
+              || (request.resource.data.scope == 'personal' && request.resource.data.ownerCoachId == request.auth.uid)
+            )
+          )
+          || (
+            isCoach()
+            && request.resource.data.scope == 'personal'
+            && request.resource.data.ownerCoachId == request.auth.uid
+          )
+        );
+
+      allow update: if isValidExercise(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'source'])
+        && (
+          (
+            isMaster()
+            && (resource.data.scope == 'global' || resource.data.ownerCoachId == request.auth.uid)
+            && (
+              (request.resource.data.scope == 'global' && request.resource.data.ownerCoachId == null)
+              || (request.resource.data.scope == 'personal' && request.resource.data.ownerCoachId == request.auth.uid)
+            )
+          )
+          || (
+            isCoach()
+            && resource.data.scope == 'personal'
+            && resource.data.ownerCoachId == request.auth.uid
+            && request.resource.data.scope == 'personal'
+            && request.resource.data.ownerCoachId == request.auth.uid
+          )
+        );
+
+      // Soft-archive only via archived: true.
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Collection: tacticalBoards/{boardId}
+    // ===============================================================
+    match /tacticalBoards/{boardId} {
+      allow read: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid)
+        || (isActiveClient() && resource.data.coachId == request.auth.token.coachId);
+
+      allow create: if (isCoach() || isMaster())
+        && request.resource.data.coachId == request.auth.uid
+        && isValidTacticalBoard(request.resource.data);
+
+      allow update: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid
+        && request.resource.data.coachId == request.auth.uid
+        && areImmutableFieldsUnchanged(['coachId', 'createdAt'])
+        && isValidTacticalBoard(request.resource.data);
+
+      allow delete: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Collection: templates/{templateId}
+    // ===============================================================
+    match /templates/{templateId} {
+      allow read: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid);
+
+      allow create: if (isCoach() || isMaster())
+        && request.resource.data.coachId == request.auth.uid
+        && isValidTemplate(request.resource.data);
+
+      allow update: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid
+        && request.resource.data.coachId == request.auth.uid
+        && areImmutableFieldsUnchanged(['coachId', 'createdAt'])
+        && isValidTemplate(request.resource.data);
+
+      allow delete: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Collection: scheduledSessions/{sessionId}
+    // ===============================================================
+    match /scheduledSessions/{sessionId} {
+      allow read: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid)
+        || (isActiveClient() && resource.data.clientId == request.auth.uid);
+
+      allow create: if (isCoach() || isMaster())
+        && request.resource.data.coachId == request.auth.uid
+        && isValidScheduledSession(request.resource.data);
+
+      allow update: if isValidScheduledSession(request.resource.data)
+        && (
+          (
+            (isCoach() || isMaster())
+            && resource.data.coachId == request.auth.uid
+            && request.resource.data.coachId == request.auth.uid
+            && areImmutableFieldsUnchanged(['coachId', 'clientId', 'createdAt'])
+          )
+          || (
+            isActiveClient()
+            && resource.data.clientId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'activeLock', 'updatedAt'
+            ])
+            && isValidClientSessionUpdate()
+          )
+        );
+
+      allow delete: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Collection: workoutLogs/{logId}
+    // ===============================================================
+    match /workoutLogs/{logId} {
+      allow read: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid)
+        || (isActiveClient() && resource.data.clientId == request.auth.uid);
+
+      allow create: if isValidWorkoutLog(request.resource.data)
+        && (
+          (
+            isActiveClient()
+            && request.resource.data.clientId == request.auth.uid
+            && request.resource.data.coachId == request.auth.token.coachId
+            && request.resource.data.completedByUid == request.auth.uid
+            && request.resource.data.completedByRole == 'client'
+          )
+          || (
+            (isCoach() || isMaster())
+            && request.resource.data.coachId == request.auth.uid
+            && request.resource.data.completedByUid == request.auth.uid
+            && request.resource.data.completedByRole == request.auth.token.role
+          )
+        );
+
+      // Immutable workout entries: only postNotes and updatedAt may be modified.
+      allow update: if isValidWorkoutLog(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['postNotes', 'updatedAt'])
+        && (
+          (isActiveClient() && resource.data.clientId == request.auth.uid)
+          || ((isCoach() || isMaster()) && resource.data.coachId == request.auth.uid)
+        );
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Collection: notifications/{notificationId}
+    // ===============================================================
+    match /notifications/{notificationId} {
+      allow read: if isActiveUser()
+        && resource.data.recipientUid == request.auth.uid;
+
+      allow create: if isValidNotification(request.resource.data)
+        && (
+          isMaster()
+          || (isCoach() && isAssignedCoachOf(request.resource.data.recipientUid))
+        );
+
+      allow update: if isActiveUser()
+        && resource.data.recipientUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updatedAt'])
+        && isValidNotification(request.resource.data);
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Default Catch-All Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

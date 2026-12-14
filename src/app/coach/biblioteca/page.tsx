@@ -1,0 +1,926 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Play } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { AppShell } from "@/components/layout/AppShell";
+import { YouTubeFacade } from "@/components/media/YouTubeFacade";
+import { Button } from "@/components/ui/button";
+import {
+  extractYouTubeVideoId,
+  getYouTubeThumbnailUrl,
+} from "@/lib/media/youtube";
+import {
+  CATEGORY_LABELS,
+  EQUIPMENT_LABELS,
+  METRIC_LABELS,
+  MUSCLE_LABELS,
+  type EquipmentType,
+  type ExerciseCategory,
+  type ExerciseDoc,
+  type ExerciseMetricType,
+  type ExerciseScope,
+  type MuscleGroup,
+} from "@/types/exercise";
+
+interface SearchResponse {
+  items: ExerciseDoc[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  newlyImportedCount: number;
+  externalApiConfigured: boolean;
+}
+
+export default function CoachExerciseLibraryPage() {
+  const { profile, getIdToken } = useAuth();
+  const isMaster = profile?.role === "master";
+
+  const [items, setItems] = useState<ExerciseDoc[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [externalConfigured, setExternalConfigured] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  // Filters
+  const [q, setQ] = useState("");
+  const [muscle, setMuscle] = useState<MuscleGroup | "">("");
+  const [equipment, setEquipment] = useState<EquipmentType | "">("");
+  const [metricType, setMetricType] = useState<ExerciseMetricType | "">("");
+  const [scopeFilter, setScopeFilter] = useState<"all" | "global" | "personal">(
+    "all"
+  );
+
+  // Create/Edit panel
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<ExerciseDoc | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Form fields
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<ExerciseScope>("personal");
+  const [primaryMuscle, setPrimaryMuscle] = useState<MuscleGroup>("cuadriceps");
+  const [selectedEquipment, setSelectedEquipment] = useState<EquipmentType[]>([
+    "peso_corporal",
+  ]);
+  const [category, setCategory] = useState<ExerciseCategory>("fuerza");
+  const [defaultMetricType, setDefaultMetricType] =
+    useState<ExerciseMetricType>("weight_reps");
+  const [unilateral, setUnilateral] = useState(false);
+  const [instructions, setInstructions] = useState("");
+  const [technicalCues, setTechnicalCues] = useState("");
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [youtubeStartSec, setYoutubeStartSec] = useState("");
+  const [youtubeEndSec, setYoutubeEndSec] = useState("");
+  const [alternativeIds, setAlternativeIds] = useState<string[]>([]);
+
+  // Detail preview modal
+  const [previewExercise, setPreviewExercise] = useState<ExerciseDoc | null>(
+    null
+  );
+
+  const triggerReload = useCallback(() => {
+    setReloadTick((n) => n + 1);
+  }, []);
+
+  const executeSearch = useCallback(
+    async (includeExternal = false) => {
+      const token = await getIdToken();
+      if (!token) return null;
+
+      const params = new URLSearchParams({
+        scope: scopeFilter,
+        page: String(page),
+        limit: "12",
+      });
+      if (q.trim()) params.set("q", q.trim());
+      if (muscle) params.set("muscle", muscle);
+      if (equipment) params.set("equipment", equipment);
+      if (metricType) params.set("metricType", metricType);
+      if (includeExternal) params.set("includeExternal", "true");
+
+      const res = await fetch(`/api/exercises/search?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as SearchResponse;
+    },
+    [getIdToken, scopeFilter, page, q, muscle, equipment, metricType]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const data = await executeSearch(false);
+        if (data && !cancelled) {
+          setItems(data.items);
+          setTotal(data.total);
+          setTotalPages(data.totalPages);
+          setExternalConfigured(data.externalApiConfigured);
+          if (data.newlyImportedCount > 0) {
+            setImportNotice(
+              `Se incorporaron ${data.newlyImportedCount} ejercicios nuevos al catálogo global.`
+            );
+          }
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [executeSearch, reloadTick]);
+
+  async function handleExpandFromApi() {
+    setImportNotice(null);
+    const data = await executeSearch(true);
+    if (data) {
+      setItems(data.items);
+      setTotal(data.total);
+      setTotalPages(data.totalPages);
+      setImportNotice(
+        data.newlyImportedCount > 0
+          ? `Se importaron ${data.newlyImportedCount} ejercicios nuevos (sin máquinas ni poleas).`
+          : "No se encontraron ejercicios nuevos en la API externa para este filtro."
+      );
+    }
+  }
+
+  function openCreateForm() {
+    setEditing(null);
+    setName("");
+    setScope(isMaster ? "global" : "personal");
+    setPrimaryMuscle("cuadriceps");
+    setSelectedEquipment(["peso_corporal"]);
+    setCategory("fuerza");
+    setDefaultMetricType("weight_reps");
+    setUnilateral(false);
+    setInstructions("");
+    setTechnicalCues("");
+    setYoutubeUrl("");
+    setYoutubeStartSec("");
+    setYoutubeEndSec("");
+    setAlternativeIds([]);
+    setFormError(null);
+    setShowForm(true);
+  }
+
+  function openEditForm(ex: ExerciseDoc) {
+    setEditing(ex);
+    setName(ex.name);
+    setScope(ex.scope);
+    setPrimaryMuscle(ex.primaryMuscle);
+    setSelectedEquipment(ex.equipment);
+    setCategory(ex.category);
+    setDefaultMetricType(ex.defaultMetricType);
+    setUnilateral(ex.unilateral);
+    setInstructions(ex.instructions);
+    setTechnicalCues(ex.technicalCues || "");
+    setYoutubeUrl(ex.youtubeUrl || "");
+    setYoutubeStartSec(
+      ex.youtubeStartSec !== null && ex.youtubeStartSec !== undefined
+        ? String(ex.youtubeStartSec)
+        : ""
+    );
+    setYoutubeEndSec(
+      ex.youtubeEndSec !== null && ex.youtubeEndSec !== undefined
+        ? String(ex.youtubeEndSec)
+        : ""
+    );
+    setAlternativeIds(ex.alternativeExerciseIds || []);
+    setFormError(null);
+    setShowForm(true);
+  }
+
+  function toggleEquipment(eq: EquipmentType) {
+    setSelectedEquipment((prev) =>
+      prev.includes(eq)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== eq)
+          : prev
+        : [...prev, eq]
+    );
+  }
+
+  function toggleAlternative(id: string) {
+    setAlternativeIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    setSaving(true);
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+
+      const payload = {
+        ...(editing ? {} : { scope }),
+        name,
+        primaryMuscle,
+        equipment: selectedEquipment,
+        category,
+        defaultMetricType,
+        unilateral,
+        instructions,
+        technicalCues: technicalCues.trim() || null,
+        youtubeUrl: youtubeUrl.trim() || null,
+        youtubeStartSec: youtubeStartSec ? Number(youtubeStartSec) : null,
+        youtubeEndSec: youtubeEndSec ? Number(youtubeEndSec) : null,
+        alternativeExerciseIds: alternativeIds,
+      };
+
+      const url = editing
+        ? `/api/exercises/${editing.id}`
+        : "/api/exercises";
+      const method = editing ? "PATCH" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const body = await res.json();
+      if (!res.ok) {
+        setFormError(body.error || "No se pudo guardar el ejercicio.");
+        return;
+      }
+
+      setShowForm(false);
+      setEditing(null);
+      triggerReload();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleClone(ex: ExerciseDoc) {
+    const token = await getIdToken();
+    if (!token) return;
+    const res = await fetch(`/api/exercises/${ex.id}/clone`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      setImportNotice(
+        `Clonaste "${ex.name}" a tu biblioteca personal para personalizarlo.`
+      );
+      triggerReload();
+    }
+  }
+
+  async function handleArchive(ex: ExerciseDoc) {
+    const token = await getIdToken();
+    if (!token) return;
+    const res = await fetch(`/api/exercises/${ex.id}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ archived: true }),
+    });
+    if (res.ok) {
+      triggerReload();
+    }
+  }
+
+  const liveVideoId = extractYouTubeVideoId(youtubeUrl);
+
+  return (
+    <AppShell allowedRoles={["master", "coach"]}>
+      <div className="space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+              Pesos libres, bandas, movilidad y deporte · {total} ejercicios
+            </div>
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+              BIBLIOTECA DE EJERCICIOS
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {externalConfigured && (
+              <Button
+                variant="outline"
+                onClick={handleExpandFromApi}
+                className="rounded-full text-xs font-semibold"
+              >
+                Ampliar catálogo
+              </Button>
+            )}
+            <Button
+              onClick={showForm ? () => setShowForm(false) : openCreateForm}
+              className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
+            >
+              {showForm ? "Cerrar formulario" : "+ Nuevo ejercicio"}
+            </Button>
+          </div>
+        </div>
+
+        {importNotice && (
+          <div className="flex items-center justify-between border-l-2 border-brand-accent bg-card px-4 py-3 text-xs">
+            <span>{importNotice}</span>
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              className="text-muted-foreground hover:text-foreground ml-4"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {/* Create / Edit Exercise Form */}
+        {showForm && (
+          <form
+            onSubmit={handleSubmit}
+            className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                {editing ? `Editar: ${editing.name}` : "Nuevo ejercicio"}
+              </span>
+              {!editing && isMaster && (
+                <div className="flex items-center gap-3 text-xs">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="scope"
+                      checked={scope === "global"}
+                      onChange={() => setScope("global")}
+                    />
+                    Biblioteca global
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="scope"
+                      checked={scope === "personal"}
+                      onChange={() => setScope("personal")}
+                    />
+                    Personal
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Nombre en español *
+                  </label>
+                  <input
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ej. Sentadilla búlgara con mancuernas"
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Grupo muscular
+                    </label>
+                    <select
+                      value={primaryMuscle}
+                      onChange={(e) =>
+                        setPrimaryMuscle(e.target.value as MuscleGroup)
+                      }
+                      className="w-full rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
+                    >
+                      {Object.entries(MUSCLE_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Categoría
+                    </label>
+                    <select
+                      value={category}
+                      onChange={(e) =>
+                        setCategory(e.target.value as ExerciseCategory)
+                      }
+                      className="w-full rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
+                    >
+                      {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Tipo de carga
+                    </label>
+                    <select
+                      value={defaultMetricType}
+                      onChange={(e) =>
+                        setDefaultMetricType(
+                          e.target.value as ExerciseMetricType
+                        )
+                      }
+                      className="w-full rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
+                    >
+                      {Object.entries(METRIC_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Equipamiento (sin máquinas ni poleas)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(Object.entries(EQUIPMENT_LABELS) as Array<
+                      [EquipmentType, string]
+                    >).map(([k, label]) => {
+                      const active = selectedEquipment.includes(k);
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => toggleEquipment(k)}
+                          className="px-2.5 py-1 rounded-lg border text-xs transition-colors"
+                          style={{
+                            borderColor: active
+                              ? "var(--brand-accent)"
+                              : "var(--border)",
+                            color: active
+                              ? "var(--brand-accent)"
+                              : "var(--muted-foreground)",
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Instrucciones de ejecución
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Notas técnicas / cues (opcional)
+                  </label>
+                  <input
+                    value={technicalCues}
+                    onChange={(e) => setTechnicalCues(e.target.value)}
+                    placeholder="Ej. Rodilla alineada con el pie, torso firme"
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={unilateral}
+                    onChange={(e) => setUnilateral(e.target.checked)}
+                  />
+                  Ejercicio unilateral (izquierda / derecha)
+                </label>
+              </div>
+
+              {/* Right Column: YouTube Preview & Alternatives */}
+              <div className="lg:col-span-5 space-y-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Link de YouTube (No listado, Shorts o normal)
+                  </label>
+                  <input
+                    type="url"
+                    value={youtubeUrl}
+                    onChange={(e) => setYoutubeUrl(e.target.value)}
+                    placeholder="https://youtu.be/..."
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    value={youtubeStartSec}
+                    onChange={(e) => setYoutubeStartSec(e.target.value)}
+                    placeholder="Inicio (seg, opc.)"
+                    className="rounded-xl border border-input bg-secondary/50 px-3 py-2 text-xs tabular-metrics"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={youtubeEndSec}
+                    onChange={(e) => setYoutubeEndSec(e.target.value)}
+                    placeholder="Fin (seg, opc.)"
+                    className="rounded-xl border border-input bg-secondary/50 px-3 py-2 text-xs tabular-metrics"
+                  />
+                </div>
+
+                <YouTubeFacade
+                  videoId={liveVideoId}
+                  title={name || "Previsualización"}
+                  startSec={youtubeStartSec ? Number(youtubeStartSec) : null}
+                  endSec={youtubeEndSec ? Number(youtubeEndSec) : null}
+                  fallbackMediaUrl={editing?.fallbackMediaUrl}
+                />
+
+                {items.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Alternativas aprobadas (opcional)
+                    </label>
+                    <div className="max-h-32 overflow-y-auto rounded-xl border border-border p-2 space-y-1">
+                      {items
+                        .filter((it) => it.id !== editing?.id)
+                        .map((cand) => (
+                          <label
+                            key={cand.id}
+                            className="flex items-center gap-2 text-xs py-0.5 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={alternativeIds.includes(cand.id)}
+                              onChange={() => toggleAlternative(cand.id)}
+                            />
+                            <span className="truncate">{cand.name}</span>
+                          </label>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {formError && <p className="text-xs text-destructive">{formError}</p>}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowForm(false)}
+                className="rounded-full"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving}
+                className="rounded-full font-bold uppercase tracking-wider px-6"
+              >
+                {saving
+                  ? "Guardando..."
+                  : editing
+                  ? "Guardar cambios"
+                  : "Crear ejercicio"}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* Filter Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => {
+              setPage(1);
+              setQ(e.target.value);
+            }}
+            placeholder="Buscar por nombre o alias..."
+            className="rounded-xl border border-input bg-card px-3 py-2 text-sm"
+          />
+          <select
+            value={muscle}
+            onChange={(e) => {
+              setPage(1);
+              setMuscle(e.target.value as MuscleGroup | "");
+            }}
+            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
+          >
+            <option value="">Todos los músculos</option>
+            {Object.entries(MUSCLE_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <select
+            value={equipment}
+            onChange={(e) => {
+              setPage(1);
+              setEquipment(e.target.value as EquipmentType | "");
+            }}
+            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
+          >
+            <option value="">Todo equipamiento</option>
+            {Object.entries(EQUIPMENT_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <select
+            value={metricType}
+            onChange={(e) => {
+              setPage(1);
+              setMetricType(e.target.value as ExerciseMetricType | "");
+            }}
+            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
+          >
+            <option value="">Todos los tipos de carga</option>
+            {Object.entries(METRIC_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <select
+            value={scopeFilter}
+            onChange={(e) => {
+              setPage(1);
+              setScopeFilter(e.target.value as "all" | "global" | "personal");
+            }}
+            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
+          >
+            <option value="all">Origen: Global y Personal</option>
+            <option value="global">Solo Global</option>
+            <option value="personal">Solo Personal</option>
+          </select>
+        </div>
+
+        {/* Visual Card Grid with inline previews */}
+        {loading ? (
+          <div className="rounded-2xl border border-border bg-card p-10 text-center text-xs uppercase tracking-widest text-muted-foreground">
+            Cargando biblioteca...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="rounded-2xl border border-border bg-card p-10 text-center space-y-2">
+            <p className="text-sm text-muted-foreground">
+              No se encontraron ejercicios con los filtros seleccionados.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {items.map((ex) => {
+              const canEdit =
+                ex.scope === "personal"
+                  ? ex.ownerCoachId === profile?.uid
+                  : isMaster;
+              const thumbUrl = ex.youtubeVideoId
+                ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
+                : ex.fallbackMediaUrl;
+
+              return (
+                <article
+                  key={ex.id}
+                  className="rounded-2xl border border-border bg-card overflow-hidden flex flex-col"
+                >
+                  {/* Visual Preview Area */}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewExercise(ex)}
+                    className="group relative aspect-video w-full bg-secondary/40 overflow-hidden text-left border-b border-border"
+                  >
+                    {thumbUrl ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={thumbUrl}
+                          alt={ex.name}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                        {ex.youtubeVideoId && (
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/15 transition-colors">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg shadow-md">
+                              <Play className="h-4 w-4 fill-current ml-0.5" />
+                            </span>
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center">
+                        <span className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+                          {CATEGORY_LABELS[ex.category]}
+                        </span>
+                        <span className="text-xs text-muted-foreground/70 mt-1">
+                          Sin video · Agregar YouTube
+                        </span>
+                      </div>
+                    )}
+                  </button>
+
+                  {/* Card Metadata & Actions */}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-muted-foreground">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor:
+                              ex.scope === "global"
+                                ? "var(--brand-accent)"
+                                : "var(--brand-complementary)",
+                          }}
+                        />
+                        <span className="truncate">
+                          {MUSCLE_LABELS[ex.primaryMuscle]} ·{" "}
+                          {METRIC_LABELS[ex.defaultMetricType]}
+                        </span>
+                      </div>
+
+                      <h2 className="text-sm font-bold leading-snug line-clamp-2">
+                        {ex.name}
+                      </h2>
+
+                      <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                        {ex.technicalCues || ex.instructions}
+                      </p>
+
+                      <div className="text-xs text-muted-foreground/80 pt-1">
+                        {ex.equipment.map((e) => EQUIPMENT_LABELS[e]).join(" · ")}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-border text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewExercise(ex)}
+                        className="font-semibold text-foreground hover:text-brand-accent transition-colors"
+                      >
+                        Ver técnica →
+                      </button>
+
+                      <div className="flex items-center gap-2.5 text-muted-foreground">
+                        {ex.scope === "global" && (
+                          <button
+                            type="button"
+                            onClick={() => handleClone(ex)}
+                            className="hover:text-foreground transition-colors"
+                          >
+                            Clonar
+                          </button>
+                        )}
+                        {canEdit && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(ex)}
+                              className="hover:text-foreground transition-colors"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleArchive(ex)}
+                              className="hover:text-destructive transition-colors"
+                            >
+                              Archivar
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Pagination Bar */}
+        {totalPages > 1 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-border text-xs text-muted-foreground">
+            <span className="tabular-metrics">
+              Mostrando página {page} de {totalPages} · {total} ejercicios en
+              total
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Anterior
+              </Button>
+              {Array.from({ length: totalPages }, (_, i) => i + 1)
+                .slice(Math.max(0, page - 3), Math.min(totalPages, page + 2))
+                .map((pNum) => (
+                  <Button
+                    key={pNum}
+                    variant={pNum === page ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setPage(pNum)}
+                    className="w-8 px-0 tabular-metrics"
+                  >
+                    {pNum}
+                  </Button>
+                ))}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Siguiente
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Detail / Video Modal */}
+        {previewExercise && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-xs uppercase tracking-widest text-muted-foreground">
+                    {MUSCLE_LABELS[previewExercise.primaryMuscle]} ·{" "}
+                    {CATEGORY_LABELS[previewExercise.category]}
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                    {previewExercise.name}
+                  </h2>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPreviewExercise(null)}
+                >
+                  Cerrar
+                </Button>
+              </div>
+
+              <YouTubeFacade
+                videoId={previewExercise.youtubeVideoId}
+                title={previewExercise.name}
+                startSec={previewExercise.youtubeStartSec}
+                endSec={previewExercise.youtubeEndSec}
+                fallbackMediaUrl={previewExercise.fallbackMediaUrl}
+              />
+
+              {previewExercise.instructions && (
+                <div className="space-y-1">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Ejecución paso a paso
+                  </div>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {previewExercise.instructions}
+                  </p>
+                </div>
+              )}
+
+              {previewExercise.technicalCues && (
+                <div className="border-l-2 border-brand-accent pl-3 py-1 text-xs">
+                  <strong>Clave técnica:</strong> {previewExercise.technicalCues}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

@@ -1,0 +1,80 @@
+export type UserRole = "master" | "coach" | "client";
+
+export type PreferredUnit = "kg" | "lb";
+export type PreferredTheme = "dark" | "light";
+export type PaymentPlanType = "mensual" | "semestral" | "anual" | "por_clase";
+export type CoachSubscriptionPeriod = "mensual" | "semestral" | "anual";
+
+export interface CoachBranding {
+  brandName: string;
+  loginSlug?: string | null;
+  logoUrl?: string | null;
+  accentHex: string;
+  bio?: string;
+  instagramHandle?: string;
+  whatsappNumber?: string;
+}
+
+export interface CoachSubscription {
+  period: CoachSubscriptionPeriod;
+  amount?: number | null;
+  currency?: string;
+  nextDueDate?: string | null; // YYYY-MM-DD (optional)
+  notes?: string;
+}
+
+export interface ClientProfileData {
+  birthDate?: string | null;
+  gender?: string | null;
+  heightCm?: number | null;
+  initialWeightKg?: number | null;
+  goal?: string | null; // Read-only for client
+  injuriesNotes?: string | null;
+}
+
+export interface PaymentReminder {
+  enabled: boolean;
+  planType: PaymentPlanType;
+  amount?: number | null;
+  currency?: string;
+  nextDueDate?: string | null; // YYYY-MM-DD (optional)
+  reminderDaysBefore?: number;
+}
+
+export interface UserDoc {
+  uid: string;
+  role: UserRole;
+  coachId: string | null;
+  active: boolean;
+  email: string;
+  firstName: string;
+  lastName: string;
+  phone?: string | null;
+  photoUrl?: string | null;
+  mustChangePassword: boolean;
+  onboardingCompleted: boolean;
+  tourCompleted: boolean;
+  preferredUnit: PreferredUnit;
+  preferredTheme: PreferredTheme;
+  autoPlayVideos?: boolean;
+  branding?: CoachBranding;
+  subscription?: CoachSubscription;
+  clientProfile?: ClientProfileData;
+  paymentReminder?: PaymentReminder;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthCustomClaims {
+  role: UserRole;
+  coachId: string | null;
+  active: boolean;
+}
+
+export interface PaginatedUsersResponse {
+  items: Array<UserDoc & { readOnly?: boolean }>;
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}

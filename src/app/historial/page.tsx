@@ -1,0 +1,424 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { AppShell } from "@/components/layout/AppShell";
+import { Button } from "@/components/ui/button";
+import { getSantiagoTodayIso } from "@/lib/date/santiago";
+import { getFirebaseDb } from "@/lib/firebase/client";
+import type { ScheduledSessionDoc } from "@/types/routine";
+import type { WorkoutLogDoc, WorkoutPostNote } from "@/types/workout";
+
+function buildMonthCells(year: number, month: number) {
+  const first = new Date(Date.UTC(year, month, 1));
+  const last = new Date(Date.UTC(year, month + 1, 0));
+  const startDow = (first.getUTCDay() + 6) % 7;
+  const total = last.getUTCDate();
+  const cells: Array<{ dateIso: string | null; dayNum: number | null }> = [];
+  for (let i = 0; i < startDow; i++) cells.push({ dateIso: null, dayNum: null });
+  for (let d = 1; d <= total; d++) {
+    const mm = String(month + 1).padStart(2, "0");
+    const dd = String(d).padStart(2, "0");
+    cells.push({ dateIso: `${year}-${mm}-${dd}`, dayNum: d });
+  }
+  return cells;
+}
+
+export default function ClientHistoryPage() {
+  const { profile } = useAuth();
+  const [todayIso, setTodayIso] = useState("2026-01-05");
+  const [monthCursor, setMonthCursor] = useState({ year: 2026, month: 0 });
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [logs, setLogs] = useState<WorkoutLogDoc[]>([]);
+  const [sessions, setSessions] = useState<ScheduledSessionDoc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const [postNoteDraft, setPostNoteDraft] = useState<Record<string, string>>(
+    {}
+  );
+  const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
+
+  const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+    async function load() {
+      try {
+        const db = getFirebaseDb();
+        const [logsSnap, sessSnap] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, "workoutLogs"),
+              where("clientId", "==", profile!.uid)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, "scheduledSessions"),
+              where("clientId", "==", profile!.uid)
+            )
+          ),
+        ]);
+        if (!cancelled) {
+          const realToday = getSantiagoTodayIso();
+          setTodayIso(realToday);
+          setMonthCursor((prev) =>
+            prev.year === 2026 && prev.month === 0
+              ? {
+                  year: Number(realToday.slice(0, 4)),
+                  month: Number(realToday.slice(5, 7)) - 1,
+                }
+              : prev
+          );
+          setSelectedDate((prev) => prev ?? realToday);
+          setLogs(
+            logsSnap.docs
+              .map((d) => ({ ...(d.data() as WorkoutLogDoc), id: d.id }))
+              .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+          );
+          setSessions(
+            sessSnap.docs.map(
+              (d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id })
+            )
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, reloadTick]);
+
+  const cells = useMemo(
+    () => buildMonthCells(monthCursor.year, monthCursor.month),
+    [monthCursor]
+  );
+
+  const monthLabel = useMemo(() => {
+    const dt = new Date(Date.UTC(monthCursor.year, monthCursor.month, 1));
+    return new Intl.DateTimeFormat("es-CL", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(dt);
+  }, [monthCursor]);
+
+  const completedDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of logs) {
+      set.add(l.scheduledDate);
+      set.add(l.completedAt.slice(0, 10));
+    }
+    return set;
+  }, [logs]);
+
+  const missedDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) {
+      if (
+        s.type !== "rest" &&
+        s.status !== "completed" &&
+        s.date < todayIso
+      ) {
+        set.add(s.date);
+      }
+    }
+    return set;
+  }, [sessions, todayIso]);
+
+  const selectedLogs = useMemo(() => {
+    if (!selectedDate) return [];
+    return logs.filter(
+      (l) =>
+        l.scheduledDate === selectedDate ||
+        l.completedAt.slice(0, 10) === selectedDate
+    );
+  }, [logs, selectedDate]);
+
+  const selectedMissedSessions = useMemo(() => {
+    if (!selectedDate) return [];
+    return sessions.filter(
+      (s) =>
+        s.date === selectedDate &&
+        s.type !== "rest" &&
+        s.status !== "completed" &&
+        s.date <= todayIso
+    );
+  }, [sessions, selectedDate, todayIso]);
+
+  async function handleAddPostNote(log: WorkoutLogDoc) {
+    if (!profile) return;
+    const text = (postNoteDraft[log.id] ?? "").trim();
+    if (!text) return;
+    setSavingNoteId(log.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const newNote: WorkoutPostNote = {
+        id: `note_${Date.now()}`,
+        authorId: profile.uid,
+        authorRole: profile.role,
+        content: text,
+        createdAt: nowIso,
+      };
+      await updateDoc(doc(getFirebaseDb(), "workoutLogs", log.id), {
+        postNotes: [...(log.postNotes ?? []), newNote],
+        updatedAt: nowIso,
+      });
+      setPostNoteDraft((prev) => ({ ...prev, [log.id]: "" }));
+      triggerReload();
+    } finally {
+      setSavingNoteId(null);
+    }
+  }
+
+  function shiftMonth(delta: number) {
+    setMonthCursor((prev) => {
+      const dt = new Date(Date.UTC(prev.year, prev.month + delta, 1));
+      return { year: dt.getUTCFullYear(), month: dt.getUTCMonth() };
+    });
+  }
+
+  return (
+    <AppShell allowedRoles={["client"]}>
+      <div className="space-y-6">
+        <div className="border-b border-border pb-4">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+            Calendario de cumplimiento
+          </div>
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+            HISTORIAL
+          </h1>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Monthly Ring Calendar (Ladder-inspired) */}
+          <div className="lg:col-span-5 rounded-2xl border border-border bg-card p-5 space-y-4 h-fit">
+            <div className="flex items-center justify-between">
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => shiftMonth(-1)}
+                aria-label="Mes anterior"
+                className="h-8 w-8"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-sm font-bold uppercase tracking-wider">
+                {monthLabel}
+              </span>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => shiftMonth(1)}
+                aria-label="Mes siguiente"
+                className="h-8 w-8"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-7 text-center text-xs font-semibold text-muted-foreground">
+              {["L", "M", "M", "J", "V", "S", "D"].map((d, i) => (
+                <div key={i} className="py-1">
+                  {d}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-y-2 text-center">
+              {cells.map((cell, idx) => {
+                if (!cell.dateIso) return <div key={`e_${idx}`} />;
+                const isCompleted = completedDates.has(cell.dateIso);
+                const isMissed = !isCompleted && missedDates.has(cell.dateIso);
+                const isSelected = selectedDate === cell.dateIso;
+
+                return (
+                  <button
+                    key={cell.dateIso}
+                    type="button"
+                    onClick={() => setSelectedDate(cell.dateIso)}
+                    className="mx-auto h-9 w-9 rounded-full flex items-center justify-center text-xs font-bold tabular-metrics transition-colors"
+                    style={{
+                      border: isCompleted
+                        ? "1.5px solid var(--brand-accent)"
+                        : isMissed
+                        ? "1.5px solid var(--destructive)"
+                        : "1.5px solid transparent",
+                      backgroundColor: isSelected
+                        ? "var(--secondary)"
+                        : "transparent",
+                      color: isCompleted
+                        ? "var(--brand-accent)"
+                        : isMissed
+                        ? "var(--destructive)"
+                        : "var(--foreground)",
+                    }}
+                  >
+                    {cell.dayNum}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Selected Day Immutable Logs + Post-Notes + Missed Correction */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+              Detalle del día · {selectedDate || "—"}
+            </div>
+
+            {loading ? (
+              <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
+                Cargando historial...
+              </div>
+            ) : selectedLogs.length === 0 &&
+              selectedMissedSessions.length === 0 ? (
+              <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
+                No hay sesiones registradas en esta fecha.
+              </div>
+            ) : (
+              <>
+                {selectedMissedSessions.map((ms) => (
+                  <div
+                    key={ms.id}
+                    className="rounded-2xl border border-border bg-card p-5 flex items-center justify-between gap-4"
+                  >
+                    <div>
+                      <div className="text-xs uppercase tracking-wider text-destructive font-semibold">
+                        No completada
+                      </div>
+                      <div className="text-base font-bold mt-0.5">
+                        {ms.title}
+                      </div>
+                    </div>
+                    <Link
+                      href={`/entrenar/${ms.id}`}
+                      className="inline-flex h-9 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-4 text-xs font-bold uppercase tracking-wider shrink-0"
+                    >
+                      Completar ahora
+                    </Link>
+                  </div>
+                ))}
+
+                {selectedLogs.map((log) => (
+                  <article
+                    key={log.id}
+                    className="rounded-2xl border border-border bg-card p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-3">
+                      <div>
+                        <div className="text-xs uppercase tracking-wider text-brand-accent font-semibold">
+                          Completada ·{" "}
+                          {new Date(log.completedAt).toLocaleString("es-CL")}
+                        </div>
+                        <div className="text-xs text-muted-foreground tabular-metrics mt-0.5">
+                          Duración: {Math.round(log.durationSec / 60)} min ·
+                          Volumen: {log.totalVolumeKg} kg
+                        </div>
+                      </div>
+                      <span className="text-xs text-muted-foreground">
+                        Registro inmutable
+                      </span>
+                    </div>
+
+                    <div className="divide-y divide-border">
+                      {log.entries.map((entry) => (
+                        <div key={entry.itemId} className="py-2.5 space-y-1">
+                          <div className="text-sm font-bold">
+                            {entry.exerciseNameSnapshot}
+                            {entry.substitutedFromName && (
+                              <span className="text-xs font-normal text-muted-foreground">
+                                {" "}
+                                (sustituyó a {entry.substitutedFromName})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground tabular-metrics">
+                            {entry.sets
+                              .filter((s) => s.completed)
+                              .map((s) => (
+                                <span key={s.setNumber}>
+                                  S{s.setNumber}:{" "}
+                                  {s.actualWeight ? `${s.actualWeight}kg` : ""}
+                                  {s.actualReps ? ` × ${s.actualReps}` : ""}
+                                  {s.actualTimeSec
+                                    ? ` ${s.actualTimeSec}s`
+                                    : ""}
+                                </span>
+                              ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {log.clientFeedback && (
+                      <div className="text-xs text-muted-foreground border-l-2 border-brand-accent pl-3 py-1">
+                        <strong>Feedback:</strong> {log.clientFeedback}
+                      </div>
+                    )}
+
+                    {/* Post-Session Notes (Allowed mutable field on immutable workoutLogs) */}
+                    <div className="pt-3 border-t border-border space-y-2.5">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Notas posteriores ({log.postNotes?.length ?? 0})
+                      </div>
+                      {(log.postNotes ?? []).map((n) => (
+                        <div
+                          key={n.id}
+                          className="text-xs bg-secondary/40 rounded-lg px-3 py-2"
+                        >
+                          <p>{n.content}</p>
+                          <span className="text-muted-foreground tabular-metrics">
+                            {new Date(n.createdAt).toLocaleString("es-CL")}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="flex gap-2">
+                        <input
+                          value={postNoteDraft[log.id] ?? ""}
+                          onChange={(e) =>
+                            setPostNoteDraft((prev) => ({
+                              ...prev,
+                              [log.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Agregar nota sobre esta sesión..."
+                          className="flex-1 rounded-xl border border-input bg-secondary/50 px-3 py-1.5 text-xs"
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={savingNoteId === log.id}
+                          onClick={() => handleAddPostNote(log)}
+                          className="text-xs"
+                        >
+                          Agregar nota
+                        </Button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
