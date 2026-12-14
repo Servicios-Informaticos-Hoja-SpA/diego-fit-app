@@ -8,6 +8,7 @@ import {
   query,
   where,
 } from "firebase/firestore";
+import { ClientAssessmentPanel } from "@/components/assessment/ClientAssessmentPanel";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { SimpleLineChart } from "@/components/charts/SimpleLineChart";
 import { AppShell } from "@/components/layout/AppShell";
@@ -323,6 +324,27 @@ export default function ClientProgressPage() {
                 </Button>
               </form>
             </div>
+          </div>
+        )}
+
+        {/* Physical Assessments (ROM, Anthropometry & Baseline Benchmarks — Read-only synced with Coach/Master) */}
+        {profile && (
+          <div className="pt-2 space-y-3">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+                Evaluaciones con tu entrenador
+              </div>
+              <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                EVALUACIONES FÍSICAS Y ROM
+              </h2>
+            </div>
+            <ClientAssessmentPanel
+              clientId={profile.uid}
+              clientName={`${profile.firstName} ${profile.lastName}`}
+              exercises={[]}
+              isReadOnly={true}
+            />
           </div>
         )}
       </div>

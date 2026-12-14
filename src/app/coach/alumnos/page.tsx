@@ -24,6 +24,7 @@ import type { ScheduledSessionDoc } from "@/types/routine";
 import type { PaginatedUsersResponse, PaymentPlanType, UserDoc } from "@/types/user";
 
 interface GeneratedCredentials {
+  uid?: string;
   email: string;
   mode: "temp_password" | "reset_link";
   temporaryPassword: string | null;
@@ -41,8 +42,9 @@ export default function CoachClientsPage() {
   const [status, setStatus] = useState<"all" | "active" | "inactive">("all");
   const [page, setPage] = useState(1);
 
-  // Create Modal state
+  // Create / Edit Drawer state
   const [showCreate, setShowCreate] = useState(false);
+  const [editingClient, setEditingClient] = useState<UserDoc | null>(null);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [createdCreds, setCreatedCreds] = useState<GeneratedCredentials | null>(
@@ -55,12 +57,49 @@ export default function CoachClientsPage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [goal, setGoal] = useState("");
+  const [injuriesNotes, setInjuriesNotes] = useState("");
   const [credentialMode, setCredentialMode] = useState<
     "temp_password" | "reset_link"
   >("temp_password");
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [planType, setPlanType] = useState<PaymentPlanType>("mensual");
+  const [planAmount, setPlanAmount] = useState("");
   const [nextDueDate, setNextDueDate] = useState("");
+
+  function openCreateDrawer() {
+    setEditingClient(null);
+    setFirstName("");
+    setLastName("");
+    setEmail("");
+    setPhone("");
+    setGoal("");
+    setInjuriesNotes("");
+    setCredentialMode("temp_password");
+    setReminderEnabled(false);
+    setPlanType("mensual");
+    setPlanAmount("");
+    setNextDueDate("");
+    setFormError(null);
+    setShowCreate(true);
+  }
+
+  function openEditDrawer(client: UserDoc) {
+    setEditingClient(client);
+    setFirstName(client.firstName || "");
+    setLastName(client.lastName || "");
+    setEmail(client.email || "");
+    setPhone(client.phone || "");
+    setGoal(client.clientProfile?.goal || "");
+    setInjuriesNotes(client.clientProfile?.injuriesNotes || "");
+    setReminderEnabled(Boolean(client.paymentReminder?.enabled));
+    setPlanType(client.paymentReminder?.planType || "mensual");
+    setPlanAmount(
+      client.paymentReminder?.amount ? String(client.paymentReminder.amount) : ""
+    );
+    setNextDueDate(client.paymentReminder?.nextDueDate || "");
+    setFormError(null);
+    setShowCreate(true);
+  }
 
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -200,6 +239,58 @@ export default function CoachClientsPage() {
     try {
       const token = await getIdToken();
       if (!token) return;
+
+      const parsedAmount = planAmount.trim() ? Number(planAmount) : null;
+      const paymentReminderPayload = reminderEnabled
+        ? {
+            enabled: true,
+            planType,
+            amount:
+              parsedAmount !== null && Number.isFinite(parsedAmount)
+                ? parsedAmount
+                : null,
+            nextDueDate: nextDueDate || null,
+          }
+        : {
+            enabled: false,
+            planType,
+            amount: null,
+            nextDueDate: null,
+          };
+
+      if (editingClient) {
+        const res = await fetch(`/api/admin/users/${editingClient.uid}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            firstName: firstName.trim(),
+            lastName: lastName.trim(),
+            phone: phone.trim() || null,
+            clientProfile: {
+              goal: goal.trim() || null,
+              injuriesNotes: injuriesNotes.trim() || null,
+            },
+            paymentReminder: paymentReminderPayload,
+          }),
+        });
+
+        const payload = await res.json();
+        if (!res.ok) {
+          setFormError(
+            payload.error || "No se pudieron guardar los cambios del alumno."
+          );
+          return;
+        }
+
+        setShowCreate(false);
+        setEditingClient(null);
+        triggerReload();
+        return;
+      }
+
       const res = await fetch("/api/admin/users", {
         method: "POST",
         headers: {
@@ -208,23 +299,16 @@ export default function CoachClientsPage() {
         },
         body: JSON.stringify({
           role: "client",
-          firstName,
-          lastName,
-          email,
-          phone: phone || null,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          phone: phone.trim() || null,
           credentialMode,
           clientProfile: {
-            goal: goal || null,
+            goal: goal.trim() || null,
+            injuriesNotes: injuriesNotes.trim() || null,
           },
-          ...(reminderEnabled
-            ? {
-                paymentReminder: {
-                  enabled: true,
-                  planType,
-                  nextDueDate: nextDueDate || null,
-                },
-              }
-            : {}),
+          ...(reminderEnabled ? { paymentReminder: paymentReminderPayload } : {}),
         }),
       });
 
@@ -235,6 +319,7 @@ export default function CoachClientsPage() {
       }
 
       setCreatedCreds({
+        uid: payload.user.uid,
         email: payload.user.email,
         mode: payload.credentials.mode,
         temporaryPassword: payload.credentials.temporaryPassword,
@@ -309,10 +394,10 @@ export default function CoachClientsPage() {
             </h1>
           </div>
           <Button
-            onClick={() => setShowCreate((v) => !v)}
+            onClick={openCreateDrawer}
             className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
           >
-            {showCreate ? "Cerrar formulario" : "+ Nuevo alumno"}
+            + Nuevo alumno
           </Button>
         </div>
 
@@ -344,22 +429,50 @@ export default function CoachClientsPage() {
                 {createdCreds.resetLink}
               </div>
             )}
+            {createdCreds.uid && (
+              <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  Siguiente paso opcional: registrar medidas, movilidad (ROM) y
+                  marcas base.
+                </span>
+                <Link
+                  href={`/coach/alumnos/${createdCreds.uid}?tab=assessment&newAssessment=1`}
+                  className="inline-flex h-8 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-4 text-xs font-bold uppercase tracking-wider whitespace-nowrap"
+                >
+                  Realizar evaluación inicial →
+                </Link>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Create Client Slide-Over Drawer */}
+        {/* Create / Edit Client Slide-Over Drawer */}
         <FormDrawer
           open={showCreate}
-          onClose={() => setShowCreate(false)}
-          eyebrow="Gestión de alumnos"
-          title="NUEVO ALUMNO"
-          subtitle="Creá el acceso privado para tu alumno. Podrá completar su perfil y cambiar su contraseña al ingresar."
+          onClose={() => {
+            setShowCreate(false);
+            setEditingClient(null);
+          }}
+          eyebrow={editingClient ? "Editar alumno" : "Gestión de alumnos"}
+          title={
+            editingClient
+              ? `${editingClient.firstName} ${editingClient.lastName}`
+              : "NUEVO ALUMNO"
+          }
+          subtitle={
+            editingClient
+              ? "Actualizá los datos personales, objetivos deportivos y plan/recordatorio de pago."
+              : "Creá el acceso privado para tu alumno. Podrá completar su perfil y cambiar su contraseña al ingresar."
+          }
           footer={
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setShowCreate(false)}
+                onClick={() => {
+                  setShowCreate(false);
+                  setEditingClient(null);
+                }}
                 className="w-full sm:w-auto rounded-full px-5 h-10 text-xs font-semibold"
               >
                 Cancelar
@@ -370,7 +483,11 @@ export default function CoachClientsPage() {
                 disabled={creating}
                 className="w-full sm:w-auto rounded-full font-bold uppercase tracking-wider px-6 h-10 text-xs"
               >
-                {creating ? "Creando alumno..." : "Crear alumno"}
+                {creating
+                  ? "Guardando..."
+                  : editingClient
+                  ? "Guardar cambios"
+                  : "Crear alumno"}
               </Button>
             </div>
           }
@@ -407,19 +524,21 @@ export default function CoachClientsPage() {
                 </div>
               </div>
 
-              <div>
-                <label className={FIELD_LABEL_CLASS}>
-                  Correo electrónico *
-                </label>
-                <input
-                  required
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="alumno@correo.com"
-                  className={FIELD_INPUT_CLASS}
-                />
-              </div>
+              {!editingClient && (
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>
+                    Correo electrónico *
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="alumno@correo.com"
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </div>
+              )}
 
               <div>
                 <label className={FIELD_LABEL_CLASS}>
@@ -450,22 +569,37 @@ export default function CoachClientsPage() {
 
               <div>
                 <label className={FIELD_LABEL_CLASS}>
-                  Método de entrega de credenciales
+                  Lesiones / observaciones médicas (opcional)
                 </label>
-                <SegmentedControl
-                  value={credentialMode}
-                  onChange={setCredentialMode}
-                  options={[
-                    { value: "temp_password", label: "Clave temporal" },
-                    { value: "reset_link", label: "Enlace de acceso" },
-                  ]}
+                <textarea
+                  rows={2}
+                  value={injuriesNotes}
+                  onChange={(e) => setInjuriesNotes(e.target.value)}
+                  placeholder="Ej. Molestia en tobillo derecho, evitar impacto alto..."
+                  className={FIELD_INPUT_CLASS}
                 />
               </div>
+
+              {!editingClient && (
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>
+                    Método de entrega de credenciales
+                  </label>
+                  <SegmentedControl
+                    value={credentialMode}
+                    onChange={setCredentialMode}
+                    options={[
+                      { value: "temp_password", label: "Clave temporal" },
+                      { value: "reset_link", label: "Enlace de acceso" },
+                    ]}
+                  />
+                </div>
+              )}
             </FormSection>
 
             <FormSection
-              title="3. Recordatorio de pago (opcional)"
-              description="Solo informativo para el alumno y tu panel."
+              title="3. Plan y recordatorio de pago (opcional)"
+              description="Informativo para el alumno y tu control de mensualidades."
             >
               <button
                 type="button"
@@ -478,7 +612,7 @@ export default function CoachClientsPage() {
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">
                     {reminderEnabled
-                      ? "Activo — elegí modalidad y fecha"
+                      ? "Activo — elegí modalidad, monto y fecha"
                       : "Desactivado por defecto"}
                   </div>
                 </div>
@@ -512,16 +646,31 @@ export default function CoachClientsPage() {
                       ]}
                     />
                   </div>
-                  <div>
-                    <label className={FIELD_LABEL_CLASS}>
-                      Próximo vencimiento
-                    </label>
-                    <input
-                      type="date"
-                      value={nextDueDate}
-                      onChange={(e) => setNextDueDate(e.target.value)}
-                      className={FIELD_INPUT_CLASS}
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={FIELD_LABEL_CLASS}>
+                        Monto (opcional)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={planAmount}
+                        onChange={(e) => setPlanAmount(e.target.value)}
+                        placeholder="Ej. 45000"
+                        className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+                      />
+                    </div>
+                    <div>
+                      <label className={FIELD_LABEL_CLASS}>
+                        Próximo vencimiento
+                      </label>
+                      <input
+                        type="date"
+                        value={nextDueDate}
+                        onChange={(e) => setNextDueDate(e.target.value)}
+                        className={FIELD_INPUT_CLASS}
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -663,6 +812,14 @@ export default function CoachClientsPage() {
 
                     {!client.readOnly && (
                       <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openEditDrawer(client)}
+                          className="text-xs"
+                        >
+                          Editar
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"

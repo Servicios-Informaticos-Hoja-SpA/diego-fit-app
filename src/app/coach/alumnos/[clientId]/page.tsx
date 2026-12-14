@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   addDoc,
@@ -28,6 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { ClientAssessmentPanel } from "@/components/assessment/ClientAssessmentPanel";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { SimpleLineChart } from "@/components/charts/SimpleLineChart";
 import { AppShell } from "@/components/layout/AppShell";
@@ -140,7 +141,10 @@ export default function CoachClientPlannerPage() {
 
 function CoachClientPlannerContent() {
   const params = useParams<{ clientId: string }>();
+  const searchParams = useSearchParams();
   const clientId = params.clientId;
+  const initialTabParam = searchParams.get("tab");
+  const autoOpenAssessment = searchParams.get("newAssessment") === "1";
   const { profile, getIdToken } = useAuth();
   const { brand } = useTheme();
 
@@ -159,8 +163,8 @@ function CoachClientPlannerContent() {
   const [bodyMetrics, setBodyMetrics] = useState<BodyMetricDoc[]>([]);
 
   const [activeTab, setActiveTab] = useState<
-    "planner" | "history" | "progress" | "notes"
-  >("planner");
+    "planner" | "history" | "progress" | "assessment" | "notes"
+  >(() => (initialTabParam === "assessment" ? "assessment" : "planner"));
   const [calendarView, setCalendarView] = useState<"week" | "month">("week");
   const [historyViewMode, setHistoryViewMode] = useState<"calendar" | "list">(
     "calendar"
@@ -792,6 +796,14 @@ function CoachClientPlannerContent() {
               className="text-xs"
             >
               Progreso
+            </Button>
+            <Button
+              size="sm"
+              variant={activeTab === "assessment" ? "default" : "outline"}
+              onClick={() => setActiveTab("assessment")}
+              className="text-xs"
+            >
+              Evaluación
             </Button>
             <Button
               size="sm"
@@ -1874,6 +1886,20 @@ function CoachClientPlannerContent() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Assessment Tab (Anthropometry, Mobility/ROM & Baseline Benchmarks) */}
+        {activeTab === "assessment" && (
+          <ClientAssessmentPanel
+            clientId={clientId}
+            clientName={
+              client ? `${client.firstName} ${client.lastName}` : "el alumno"
+            }
+            exercises={exercises}
+            isReadOnly={isReadOnly}
+            autoOpenNew={autoOpenAssessment}
+            onAssessmentSaved={triggerReload}
+          />
         )}
 
         {/* Notes Tab */}
