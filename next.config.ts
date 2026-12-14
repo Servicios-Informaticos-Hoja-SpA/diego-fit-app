@@ -17,6 +17,13 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["192.168.1.86", "localhost", "127.0.0.1"],
+  serverExternalPackages: [
+    "firebase-admin",
+    "@google-cloud/firestore",
+    "@grpc/grpc-js",
+    "google-gax",
+    "protobufjs",
+  ],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

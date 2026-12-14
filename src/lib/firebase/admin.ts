@@ -1,6 +1,10 @@
 import { cert, getApp, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from "firebase-admin/firestore";
 
 function cleanEnvValue(val: string | undefined): string {
   if (!val) return "";
@@ -67,6 +71,15 @@ export function getAdminAuth(): Auth {
   return getAuth(getAdminApp());
 }
 
+let cachedAdminDb: Firestore | null = null;
+
 export function getAdminDb(): Firestore {
-  return getFirestore(getAdminApp());
+  if (cachedAdminDb) return cachedAdminDb;
+  const app = getAdminApp();
+  try {
+    cachedAdminDb = initializeFirestore(app, { preferRest: true });
+  } catch {
+    cachedAdminDb = getFirestore(app);
+  }
+  return cachedAdminDb;
 }
