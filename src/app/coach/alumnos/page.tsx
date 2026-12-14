@@ -836,7 +836,7 @@ export default function CoachClientsPage() {
             placeholder="Buscar por nombre o email..."
             className="flex-1 rounded-xl border border-input bg-card px-3.5 py-2 text-sm"
           />
-          <div className="flex gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5 w-full sm:w-[270px] shrink-0">
             {(["all", "active", "inactive"] as const).map((s) => (
               <Button
                 key={s}
@@ -846,7 +846,7 @@ export default function CoachClientsPage() {
                   setPage(1);
                   setStatus(s);
                 }}
-                className="text-xs capitalize"
+                className="h-9 w-full rounded-lg text-xs justify-center capitalize"
               >
                 {s === "all" ? "Todos" : s === "active" ? "Activos" : "Inactivos"}
               </Button>
@@ -879,23 +879,34 @@ export default function CoachClientsPage() {
                 return (
                 <div
                   key={client.uid}
-                  className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Link
                         href={`/coach/alumnos/${client.uid}`}
                         className="text-sm font-semibold hover:text-brand-accent transition-colors"
                       >
                         {client.firstName} {client.lastName}
                       </Link>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: client.active
+                              ? "var(--brand-accent)"
+                              : "var(--destructive)",
+                          }}
+                        />
+                        {client.active ? "Activo" : "Inactivo"}
+                      </span>
                       {client.readOnly && (
                         <span className="text-xs uppercase tracking-wider text-muted-foreground">
                           · Solo lectura
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-muted-foreground">
+                    <div className="text-xs text-muted-foreground break-words">
                       {client.email}
                       {client.clientProfile?.goal && (
                         <span> · {client.clientProfile.goal}</span>
@@ -926,27 +937,21 @@ export default function CoachClientsPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="flex items-center gap-1.5 text-xs font-medium mr-2">
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{
-                          backgroundColor: client.active
-                            ? "var(--brand-accent)"
-                            : "var(--destructive)",
-                        }}
-                      />
-                      {client.active ? "Activo" : "Inactivo"}
-                    </span>
-
+                  <div
+                    className={
+                      client.readOnly
+                        ? "grid grid-cols-1 shrink-0 w-full lg:w-[140px]"
+                        : "grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0 w-full lg:w-[440px]"
+                    }
+                  >
                     <Link
                       href={`/coach/alumnos/${client.uid}`}
-                      className="inline-flex h-8 items-center justify-center rounded-md bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase tracking-wider whitespace-nowrap"
+                      className="inline-flex h-9 w-full items-center justify-center rounded-lg bg-brand-accent text-brand-accent-fg px-2.5 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-center"
                     >
                       {client.readOnly
                         ? "Ver ficha"
                         : clientWeek.length === 0
-                        ? "+ Agregar rutina"
+                        ? "+ Rutina"
                         : "Planificar"}
                     </Link>
 
@@ -956,7 +961,7 @@ export default function CoachClientsPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => openEditDrawer(client)}
-                          className="text-xs"
+                          className="h-9 w-full rounded-lg px-2.5 text-xs font-medium justify-center whitespace-nowrap"
                         >
                           Editar
                         </Button>
@@ -967,7 +972,7 @@ export default function CoachClientsPage() {
                           onClick={() =>
                             handleResetPassword(client, "temp_password")
                           }
-                          className="text-xs"
+                          className="h-9 w-full rounded-lg px-2.5 text-xs font-medium justify-center whitespace-nowrap"
                         >
                           {resettingUid === client.uid
                             ? "Generando..."
@@ -977,7 +982,7 @@ export default function CoachClientsPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => handleToggleActive(client)}
-                          className="text-xs"
+                          className="h-9 w-full rounded-lg px-2.5 text-xs font-medium justify-center whitespace-nowrap"
                         >
                           {client.active ? "Desactivar" : "Reactivar"}
                         </Button>

@@ -415,7 +415,7 @@ export default function MasterCoachesPage() {
                 return (
                   <div key={coach.uid} className="p-4 sm:p-5 space-y-3.5">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
                         <span
                           className="h-9 w-9 rounded-xl border border-border shrink-0 flex items-center justify-center text-xs font-black uppercase"
                           style={{
@@ -427,10 +427,21 @@ export default function MasterCoachesPage() {
                           {coach.firstName.slice(0, 1)}
                           {coach.lastName.slice(0, 1)}
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="text-sm font-bold flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span>
                               {coach.firstName} {coach.lastName}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: coach.active
+                                    ? "var(--brand-accent)"
+                                    : "var(--destructive)",
+                                }}
+                              />
+                              {coach.active ? "Activo" : "Inactivo"}
                             </span>
                             <span className="text-xs font-medium text-muted-foreground">
                               · {coach.branding?.brandName || "Sin submarca"}
@@ -471,43 +482,30 @@ export default function MasterCoachesPage() {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span className="flex items-center gap-1.5 text-xs font-medium mr-1">
-                          <span
-                            className="h-1.5 w-1.5 rounded-full"
-                            style={{
-                              backgroundColor: coach.active
-                                ? "var(--brand-accent)"
-                                : "var(--destructive)",
-                            }}
-                          />
-                          {coach.active ? "Activo" : "Inactivo"}
-                        </span>
+                      <div className="grid grid-cols-2 gap-2 shrink-0 w-full lg:w-[300px]">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() =>
                             setExpandedCoachId(isExpanded ? null : coach.uid)
                           }
-                          className="text-xs gap-1.5"
+                          className="h-9 w-full rounded-lg text-xs justify-center gap-1.5 whitespace-nowrap"
                         >
-                          <Users className="h-3.5 w-3.5" />
-                          Alumnos ({coachClients.length})
+                          <Users className="h-3.5 w-3.5 shrink-0" />
+                          <span>Alumnos ({coachClients.length})</span>
                           {isExpanded ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
+                            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                           ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                           )}
                         </Button>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => handleToggleCoach(coach)}
-                          className="text-xs"
+                          className="h-9 w-full rounded-lg text-xs justify-center whitespace-nowrap"
                         >
-                          {coach.active
-                            ? "Desactivar (en cascada)"
-                            : "Reactivar"}
+                          {coach.active ? "Desactivar" : "Reactivar"}
                         </Button>
                       </div>
                     </div>

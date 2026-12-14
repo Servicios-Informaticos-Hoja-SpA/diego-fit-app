@@ -469,7 +469,7 @@ export default function CoachDashboardPage() {
                     key={s.id}
                     className="p-4 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="text-sm font-semibold truncate">
                         {clientNameById.get(s.clientId) || "Alumno"}
                       </div>
@@ -478,18 +478,24 @@ export default function CoachDashboardPage() {
                         {s.status === "completed" ? "Completada" : "Pendiente"}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div
+                      className={
+                        s.type !== "rest" && s.status !== "completed"
+                          ? "grid grid-cols-2 gap-2 shrink-0 w-full sm:w-[230px]"
+                          : "grid grid-cols-1 shrink-0 w-full sm:w-[110px]"
+                      }
+                    >
                       {s.type !== "rest" && s.status !== "completed" && (
                         <Link
                           href={`/coach/sesion-en-vivo/${s.id}`}
-                          className="inline-flex h-8 flex-1 sm:flex-initial items-center justify-center rounded-md bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase whitespace-nowrap"
+                          className="inline-flex h-9 w-full items-center justify-center rounded-lg bg-brand-accent text-brand-accent-fg px-2.5 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-center"
                         >
-                          Dirigir en vivo
+                          En vivo
                         </Link>
                       )}
                       <Link
                         href={`/coach/alumnos/${s.clientId}`}
-                        className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary whitespace-nowrap"
+                        className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-border px-2.5 text-xs font-medium hover:bg-secondary whitespace-nowrap text-center"
                       >
                         Ficha
                       </Link>

@@ -772,12 +772,12 @@ function CoachClientPlannerContent() {
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 w-full sm:w-auto shrink-0">
             <Button
               size="sm"
               variant={activeTab === "planner" ? "default" : "outline"}
               onClick={() => setActiveTab("planner")}
-              className="text-xs"
+              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
             >
               Rutinas
             </Button>
@@ -785,7 +785,7 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "history" ? "default" : "outline"}
               onClick={() => setActiveTab("history")}
-              className="text-xs"
+              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
             >
               Historial
             </Button>
@@ -793,7 +793,7 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "progress" ? "default" : "outline"}
               onClick={() => setActiveTab("progress")}
-              className="text-xs"
+              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
             >
               Progreso
             </Button>
@@ -801,7 +801,7 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "assessment" ? "default" : "outline"}
               onClick={() => setActiveTab("assessment")}
-              className="text-xs"
+              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
             >
               Evaluación
             </Button>
@@ -809,7 +809,7 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "notes" ? "default" : "outline"}
               onClick={() => setActiveTab("notes")}
-              className="text-xs"
+              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
             >
               Notas
             </Button>

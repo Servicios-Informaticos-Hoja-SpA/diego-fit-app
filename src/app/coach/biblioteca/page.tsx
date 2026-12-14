@@ -905,44 +905,49 @@ export default function CoachExerciseLibraryPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-border text-xs">
+                    <div
+                      className="grid gap-1.5 pt-3 border-t border-border text-xs"
+                      style={{
+                        gridTemplateColumns: `repeat(${
+                          1 + (ex.scope === "global" ? 1 : 0) + (canEdit ? 2 : 0)
+                        }, minmax(0, 1fr))`,
+                      }}
+                    >
                       <button
                         type="button"
                         onClick={() => setPreviewExercise(ex)}
-                        className="font-semibold text-foreground hover:text-brand-accent transition-colors"
+                        className="inline-flex h-8 w-full items-center justify-center rounded-lg border border-border bg-secondary/40 px-2 font-semibold text-foreground hover:border-brand-accent hover:text-brand-accent transition-colors whitespace-nowrap"
                       >
-                        Ver técnica →
+                        Ver
                       </button>
 
-                      <div className="flex items-center gap-2.5 text-muted-foreground">
-                        {ex.scope === "global" && (
+                      {ex.scope === "global" && (
+                        <button
+                          type="button"
+                          onClick={() => handleClone(ex)}
+                          className="inline-flex h-8 w-full items-center justify-center rounded-lg border border-border px-2 font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors whitespace-nowrap"
+                        >
+                          Clonar
+                        </button>
+                      )}
+                      {canEdit && (
+                        <>
                           <button
                             type="button"
-                            onClick={() => handleClone(ex)}
-                            className="hover:text-foreground transition-colors"
+                            onClick={() => openEditForm(ex)}
+                            className="inline-flex h-8 w-full items-center justify-center rounded-lg border border-border px-2 font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors whitespace-nowrap"
                           >
-                            Clonar
+                            Editar
                           </button>
-                        )}
-                        {canEdit && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditForm(ex)}
-                              className="hover:text-foreground transition-colors"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleArchive(ex)}
-                              className="hover:text-destructive transition-colors"
-                            >
-                              Archivar
-                            </button>
-                          </>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => handleArchive(ex)}
+                            className="inline-flex h-8 w-full items-center justify-center rounded-lg border border-border px-2 font-medium text-muted-foreground hover:text-destructive hover:border-destructive/40 transition-colors whitespace-nowrap"
+                          >
+                            Archivar
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </article>
