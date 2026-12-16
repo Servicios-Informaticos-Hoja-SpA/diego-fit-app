@@ -614,7 +614,7 @@ export default function CoachDashboardPage() {
         {/* Row 2: Latest Tactical Boards, Latest Exercises & Recent Feedback */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Latest Tactical Boards with Mini Pitch Cards */}
-          <div className="rounded-2xl border border-border bg-card overflow-hidden h-fit">
+          <div className="rounded-2xl border border-border bg-card overflow-hidden h-full flex flex-col">
             <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
                 Últimas pizarras / jugadas
@@ -735,7 +735,7 @@ export default function CoachDashboardPage() {
           </div>
 
           {/* Latest Exercises Added with Mini Thumbnails */}
-          <div className="rounded-2xl border border-border bg-card overflow-hidden h-fit">
+          <div className="rounded-2xl border border-border bg-card overflow-hidden h-full flex flex-col">
             <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
                 Últimos ejercicios agregados
@@ -797,7 +797,7 @@ export default function CoachDashboardPage() {
           </div>
 
           {/* Recent Client Feedback Linked to Workout Session */}
-          <div className="rounded-2xl border border-border bg-card overflow-hidden h-fit">
+          <div className="rounded-2xl border border-border bg-card overflow-hidden h-full flex flex-col">
             <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
                 Último feedback de alumnos
