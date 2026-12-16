@@ -6,6 +6,7 @@ import { collection, getDocs, query, where } from "firebase/firestore";
 import { Check, HelpCircle, Plus, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
+import { CoachNotificationsCard } from "@/components/coach/CoachNotificationsCard";
 import { BrandMediaPlaceholder } from "@/components/media/YouTubeFacade";
 import { Button } from "@/components/ui/button";
 import { DashboardSkeleton } from "@/components/ui/Skeletons";
@@ -646,6 +647,9 @@ export default function CoachDashboardPage() {
             )}
           </div>
         </div>
+
+        {/* Row 2: Notifications */}
+        <CoachNotificationsCard />
 
         {/* Row 2: Latest Tactical Boards, Latest Exercises & Recent Feedback */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

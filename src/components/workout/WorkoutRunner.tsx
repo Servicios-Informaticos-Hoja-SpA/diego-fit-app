@@ -1123,6 +1123,33 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                   })}
                 </div>
 
+                {/* 1-Tap Complete Next Set -> Auto Rest */}
+                {(() => {
+                  const nextIdx = currentEntry.sets.findIndex(
+                    (st) => !st.completed
+                  );
+                  if (nextIdx < 0) return null;
+                  const nextSet = currentEntry.sets[nextIdx];
+                  const restSec =
+                    currentMeta.item.sets[nextIdx]?.restSec ?? 60;
+                  return (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        updateLoggedSet(
+                          activeIndex,
+                          nextIdx,
+                          { completed: true },
+                          restSec
+                        );
+                      }}
+                      className="w-full rounded-full font-bold uppercase tracking-wider h-11 text-xs"
+                    >
+                      Completar serie {nextSet.setNumber} → Descanso ({restSec}s)
+                    </Button>
+                  );
+                })()}
+
                 {/* Prev / Substitute / Next Bar */}
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <Button
