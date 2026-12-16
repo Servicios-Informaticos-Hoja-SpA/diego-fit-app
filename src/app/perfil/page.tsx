@@ -15,6 +15,7 @@ export default function ClientProfilePage() {
   const router = useRouter();
 
   const [phone, setPhone] = useState(profile?.phone || "");
+  const [intervalsId, setIntervalsId] = useState(profile?.intervalsAthleteId || "");
   const [unit, setUnit] = useState<PreferredUnit>(profile?.preferredUnit || "kg");
   const [autoPlay, setAutoPlay] = useState(profile?.autoPlayVideos ?? true);
   const [saving, setSaving] = useState(false);
@@ -28,6 +29,7 @@ export default function ClientProfilePage() {
     try {
       await updateDoc(doc(getFirebaseDb(), "users", profile.uid), {
         phone: phone.trim() || null,
+        intervalsAthleteId: intervalsId.trim() || null,
         preferredUnit: unit,
         autoPlayVideos: autoPlay,
         updatedAt: new Date().toISOString(),
