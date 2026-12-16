@@ -4,6 +4,14 @@ export type PreferredUnit = "kg" | "lb";
 export type PreferredTheme = "dark" | "light";
 export type PaymentPlanType = "mensual" | "semestral" | "anual" | "por_clase";
 export type CoachSubscriptionPeriod = "mensual" | "semestral" | "anual";
+export type CoachPlanTier = "inicial" | "pro" | "club" | "ilimitado";
+
+export const COACH_PLAN_LIMITS: Record<CoachPlanTier, number | null> = {
+  inicial: 10,
+  pro: 25,
+  club: 60,
+  ilimitado: null,
+};
 
 export interface CoachBranding {
   brandName: string;
@@ -17,6 +25,8 @@ export interface CoachBranding {
 
 export interface CoachSubscription {
   period: CoachSubscriptionPeriod;
+  planTier?: CoachPlanTier;
+  maxActiveClients?: number | null;
   amount?: number | null;
   currency?: string;
   nextDueDate?: string | null; // YYYY-MM-DD (optional)

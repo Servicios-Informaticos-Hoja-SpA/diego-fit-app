@@ -141,6 +141,31 @@ export async function POST(request: Request) {
 
     let createdAuthUser;
     try {
+      const dbCheck = getAdminDb();
+      if (input.role === "client" && auth.role === "coach") {
+        const coachSnap = await dbCheck.collection("users").doc(auth.uid).get();
+        const coachData = coachSnap.data() as UserDoc | undefined;
+        const maxClients = coachData?.subscription?.maxActiveClients;
+        if (typeof maxClients === "number" && maxClients > 0) {
+          const activeSnap = await dbCheck
+            .collection("users")
+            .where("coachId", "==", auth.uid)
+            .get();
+          const activeCount = activeSnap.docs.filter((d) => {
+            const u = d.data() as { role?: string; active?: boolean };
+            return u.role === "client" && u.active !== false;
+          }).length;
+          if (activeCount >= maxClients) {
+            return NextResponse.json(
+              {
+                error: `Límite de alumnos activos alcanzado (${activeCount}/${maxClients}) para tu plan. Contactá al administrador para ampliar tu cupo.`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+      }
+
       createdAuthUser = await adminAuth.createUser({
         email: input.email,
         password: initialPassword,
