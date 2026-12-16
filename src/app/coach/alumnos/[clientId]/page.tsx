@@ -1448,7 +1448,7 @@ function CoachClientPlannerContent() {
                 </div>
 
                 {/* Selected Day Inspector */}
-                <div className="lg:col-span-5 rounded-2xl border border-border bg-card p-5 space-y-4 h-fit">
+                <div className="lg:col-span-5 rounded-2xl border border-border bg-card p-5 flex flex-col gap-4 lg:h-full lg:max-h-[540px]">
                   <div className="border-b border-border pb-3 flex items-center justify-between gap-2">
                     <div>
                       <div className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -1475,6 +1475,7 @@ function CoachClientPlannerContent() {
                     )}
                   </div>
 
+                  <div className="flex-1 overflow-y-auto pr-1">
                   {selectedDayLogs.length === 0 &&
                   selectedDaySessions.length === 0 ? (
                     <div className="py-8 text-center text-xs text-muted-foreground">
@@ -1496,9 +1497,22 @@ function CoachClientPlannerContent() {
                                   Completado ·{" "}
                                   {Math.round(log.durationSec / 60)} min
                                 </div>
-                                <div className="text-sm font-bold mt-0.5">
-                                  {matchedSess?.title ||
-                                    `Sesión del ${log.scheduledDate}`}
+                                <div className="text-sm font-bold mt-0.5 flex items-center gap-2">
+                                  <span>
+                                    {matchedSess?.title ||
+                                      `Sesión del ${log.scheduledDate}`}
+                                  </span>
+                                  {matchedSess && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewSession(matchedSess)
+                                      }
+                                      className="text-[11px] font-semibold text-brand-accent hover:underline shrink-0"
+                                    >
+                                      Ver detalle
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                               <div className="text-right tabular-metrics">
@@ -1612,6 +1626,7 @@ function CoachClientPlannerContent() {
                         ))}
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
             ) : (
