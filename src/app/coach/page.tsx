@@ -372,7 +372,7 @@ export default function CoachDashboardPage() {
                 : "Panel Entrenador · America/Santiago"}
             </div>
             <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              Hola {profile?.firstName || "Coach"}!
+              DASHBOARD
             </h1>
           </div>
 
