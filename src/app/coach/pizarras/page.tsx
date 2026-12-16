@@ -32,6 +32,7 @@ export default function CoachTacticalBoardsPage() {
   // Editor state
   const [editingBoardId, setEditingBoardId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  const [freeMode, setFreeMode] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [pitchType, setPitchType] = useState<PitchType>("full");
@@ -182,15 +183,79 @@ export default function CoachTacticalBoardsPage() {
             </h1>
           </div>
 
-          <Button
-            onClick={isEditing ? () => setIsEditing(false) : startNewBoard}
-            className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
-          >
-            {isEditing ? "Volver a galería" : "+ Nueva pizarra"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {!isEditing && !freeMode && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEditingBoardId(null);
+                  setTitle("");
+                  setDescription("");
+                  setPitchType("full");
+                  setSteps([createInitialTacticalStep(1)]);
+                  setActiveStepIndex(0);
+                  setFreeMode(true);
+                }}
+                className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
+              >
+                Pizarra libre (en cancha)
+              </Button>
+            )}
+            <Button
+              onClick={() => {
+                if (isEditing || freeMode) {
+                  setIsEditing(false);
+                  setFreeMode(false);
+                } else {
+                  startNewBoard();
+                }
+              }}
+              className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
+            >
+              {isEditing || freeMode ? "Volver a galería" : "+ Nueva pizarra"}
+            </Button>
+          </div>
         </div>
 
-        {isEditing ? (
+        {freeMode ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-widest text-brand-accent">
+                  Modo cancha en vivo
+                </span>
+                <select
+                  value={pitchType}
+                  onChange={(e) => setPitchType(e.target.value as PitchType)}
+                  className="rounded-xl border border-input bg-secondary px-3 py-1.5 text-xs font-medium"
+                >
+                  <option value="full">Cancha completa</option>
+                  <option value="half">Media cancha</option>
+                </select>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setFreeMode(false);
+                  setIsEditing(true);
+                }}
+                className="rounded-full text-xs font-semibold"
+              >
+                Guardar como jugada
+              </Button>
+            </div>
+            <TacticalBoardCanvas
+              pitchType={pitchType}
+              steps={steps}
+              activeStepIndex={activeStepIndex}
+              editable={true}
+              onStepsChange={setSteps}
+              onActiveStepChange={setActiveStepIndex}
+            />
+          </div>
+        ) : isEditing ? (
           <form onSubmit={handleSaveBoard} className="space-y-5">
             <div className="rounded-2xl border border-border bg-card p-5 grid grid-cols-1 md:grid-cols-12 gap-4">
               <div className="md:col-span-5 space-y-1">
