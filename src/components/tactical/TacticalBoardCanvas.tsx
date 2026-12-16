@@ -215,6 +215,7 @@ export function TacticalBoardCanvas({
   // Animation playback state
   const [isPlaying, setIsPlaying] = useState(false);
   const [animProgress, setAnimProgress] = useState(0);
+  const [speedMultiplier, setSpeedMultiplier] = useState<0.5 | 1 | 1.5>(1);
 
   // Excalidraw-style editor state
   const [tool, setTool] = useState<EditorTool>("move");
@@ -265,7 +266,7 @@ export function TacticalBoardCanvas({
 
     let rafId = 0;
     const totalSegments = playbackSteps.length - 1;
-    const totalDuration = totalSegments * durationPerStepMs;
+    const totalDuration = totalSegments * (durationPerStepMs / speedMultiplier);
     const initialProgress = Math.max(0, Math.min(totalSegments, animProgress));
     let startTs: number | null = null;
 
@@ -288,7 +289,7 @@ export function TacticalBoardCanvas({
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, playbackSteps.length, durationPerStepMs]);
+  }, [isPlaying, playbackSteps.length, durationPerStepMs, speedMultiplier]);
 
   const renderedPieces: TacticalPiece[] = useMemo(() => {
     if (!isPlaying || playbackSteps.length < 2) {
@@ -490,6 +491,32 @@ export function TacticalBoardCanvas({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paletteDragType, stepIndex, nextJersey, steps]);
+
+  function exportBoardPng() {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const xml = new XMLSerializer().serializeToString(svg);
+    const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1200;
+      canvas.height = 760;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#0b1f13";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const a = document.createElement("a");
+        a.href = canvas.toDataURL("image/png");
+        a.download = `${(title || "jugada").toLowerCase().replace(/\s+/g, "_")}.png`;
+        a.click();
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  }
 
   function handleDeleteSelected() {
     if (!editable) return;
@@ -804,6 +831,23 @@ export function TacticalBoardCanvas({
 
             <div className="mx-1 h-5 w-px bg-white/15 shrink-0" />
 
+            {selectedPieceId && currentStep?.pieces.some((pc) => pc.id === selectedPieceId) && (
+              <input
+                value={currentStep?.pieces.find((pc) => pc.id === selectedPieceId)?.label ?? ""}
+                onChange={(e) => {
+                  const val = e.target.value.slice(0, 4);
+                  updateCurrentStep((st) => ({
+                    ...st,
+                    pieces: st.pieces.map((pc) =>
+                      pc.id === selectedPieceId ? { ...pc, label: val } : pc
+                    ),
+                  }));
+                }}
+                placeholder="N°/Rol"
+                title="Editar número o rol"
+                className="w-14 h-7 rounded-md border border-white/20 bg-zinc-900 px-1.5 text-center text-xs font-bold text-white"
+              />
+            )}
             {(selectedPieceId || selectedArrowId) && (
               <button
                 type="button"
@@ -1392,6 +1436,26 @@ export function TacticalBoardCanvas({
       {/* Slide & Animation Playback Bar */}
       <div className="rounded-xl border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
+          <select
+            value={speedMultiplier}
+            onChange={(e) => setSpeedMultiplier(Number(e.target.value) as 0.5 | 1 | 1.5)}
+            title="Velocidad de animación"
+            className="h-8 rounded-lg border border-border bg-secondary px-2 text-xs font-semibold tabular-metrics"
+          >
+            <option value={0.5}>0.5×</option>
+            <option value={1}>1×</option>
+            
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={exportBoardPng}
+            title="Descargar jugada como imagen PNG"
+            className="h-8 text-xs px-2.5"
+          >
+            PNG
+          </Button>
           <Button
             type="button"
             size="sm"
