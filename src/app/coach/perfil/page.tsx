@@ -129,6 +129,7 @@ export default function CoachProfilePage() {
           <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
             PERFIL Y SUBMARCA
           </h1>
+          <ProfilePhotoCard />
           <p className="text-xs text-muted-foreground mt-1">
             Tus alumnos heredarán automáticamente este nombre, logo y paleta de
             color al iniciar sesión.
