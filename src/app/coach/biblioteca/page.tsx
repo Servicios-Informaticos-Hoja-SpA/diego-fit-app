@@ -53,6 +53,7 @@ export default function CoachExerciseLibraryPage() {
   const [items, setItems] = useState<ExerciseDoc[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [externalConfigured, setExternalConfigured] = useState(false);
@@ -421,7 +422,31 @@ export default function CoachExerciseLibraryPage() {
             </h1>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-full border border-border bg-card p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                  viewMode === "grid"
+                    ? "bg-brand-accent text-black"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Tarjetas
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                  viewMode === "list"
+                    ? "bg-brand-accent text-black"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Lista
+              </button>
+            </div>
             {externalConfigured && (
               <Button
                 variant="outline"
@@ -828,6 +853,92 @@ export default function CoachExerciseLibraryPage() {
             <p className="text-sm text-muted-foreground">
               No se encontraron ejercicios con los filtros seleccionados.
             </p>
+          </div>
+        ) : viewMode === "list" ? (
+          <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
+            {items.map((ex) => {
+              const canEdit =
+                ex.scope === "personal"
+                  ? ex.ownerCoachId === profile?.uid
+                  : isMaster;
+              const thumbUrl = ex.youtubeVideoId
+                ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
+                : ex.fallbackMediaUrl;
+
+              return (
+                <div
+                  key={ex.id}
+                  className="p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-secondary/20 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-16 h-11 rounded-lg overflow-hidden bg-secondary shrink-0">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={ex.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <BrandMediaPlaceholder compact />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-brand-accent truncate">
+                        {MUSCLE_LABELS[ex.primaryMuscle]} ·{" "}
+                        {METRIC_LABELS[ex.defaultMetricType]}
+                      </div>
+                      <div className="text-sm font-bold truncate">{ex.name}</div>
+                      <div className="text-xs text-muted-foreground truncate">
+                        {ex.equipment.map((e) => EQUIPMENT_LABELS[e]).join(", ")}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5 shrink-0 sm:w-80">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPreviewExercise(ex)}
+                      className="text-xs h-8 px-2"
+                    >
+                      Ver
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleClone(ex)}
+                      className="text-xs h-8 px-2"
+                    >
+                      Clonar
+                    </Button>
+                    {canEdit ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openEditForm(ex)}
+                        className="text-xs h-8 px-2"
+                      >
+                        Editar
+                      </Button>
+                    ) : (
+                      <span />
+                    )}
+                    {canEdit ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleArchive(ex)}
+                        className="text-xs h-8 px-2 text-muted-foreground hover:text-destructive"
+                      >
+                        Archivar
+                      </Button>
+                    ) : (
+                      <span />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
