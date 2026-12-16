@@ -48,8 +48,10 @@ import {
   shiftWeek,
 } from "@/lib/date/santiago";
 import {
+  buildWeeklyWhatsAppSummary,
   downloadWorkoutHistoryCsv,
   openPrintableClientReport,
+  openPrintableWeeklyPlanReport,
 } from "@/lib/export/reports";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
@@ -173,6 +175,10 @@ function CoachClientPlannerContent() {
   const [selectedHistoryDate, setSelectedHistoryDate] =
     useState<string>(todayIso);
   const [selectedExerciseName, setSelectedExerciseName] = useState<string>("");
+  const [reportRange, setReportRange] = useState<"30d" | "90d" | "all" | "custom">("30d");
+  const [reportFrom, setReportFrom] = useState("");
+  const [reportTo, setReportTo] = useState("");
+  const [copiedWeekly, setCopiedWeekly] = useState(false);
   const [newWeight, setNewWeight] = useState("");
   const [newWeightNote, setNewWeightNote] = useState("");
   const [savingMetric, setSavingMetric] = useState(false);
@@ -1859,46 +1865,157 @@ function CoachClientPlannerContent() {
             </div>
 
             {/* Downloadable Reports Bar */}
-            <div className="rounded-2xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                  Reportes descargables
+            <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-border pb-4">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                    1. Informe histórico (cargas reales y evolución)
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Elegí un rango de fechas o todo el historial para exportar.
+                  </p>
                 </div>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  Exportá el historial de cargas reales (prescripto vs. real) y
-                  la planificación del alumno.
-                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={reportRange}
+                    onChange={(e) =>
+                      setReportRange(
+                        e.target.value as "30d" | "90d" | "all" | "custom"
+                      )
+                    }
+                    className="rounded-xl border border-input bg-secondary px-3 py-1.5 text-xs font-medium"
+                  >
+                    <option value="30d">Últimos 30 días</option>
+                    <option value="90d">Últimos 90 días</option>
+                    <option value="all">Todo el tiempo</option>
+                    <option value="custom">Rango personalizado</option>
+                  </select>
+
+                  {reportRange === "custom" && (
+                    <>
+                      <input
+                        type="date"
+                        value={reportFrom}
+                        onChange={(e) => setReportFrom(e.target.value)}
+                        className="rounded-xl border border-input bg-secondary px-2.5 py-1.5 text-xs"
+                      />
+                      <input
+                        type="date"
+                        value={reportTo}
+                        onChange={(e) => setReportTo(e.target.value)}
+                        className="rounded-xl border border-input bg-secondary px-2.5 py-1.5 text-xs"
+                      />
+                    </>
+                  )}
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!client}
+                    onClick={() => {
+                      if (!client) return;
+                      const range =
+                        reportRange === "all"
+                          ? undefined
+                          : reportRange === "custom"
+                          ? { from: reportFrom || undefined, to: reportTo || undefined }
+                          : {
+                              from: addDaysIso(
+                                todayIso,
+                                reportRange === "30d" ? -30 : -90
+                              ),
+                              to: todayIso,
+                            };
+                      downloadWorkoutHistoryCsv(client, workoutLogs, range);
+                    }}
+                    className="text-xs gap-1.5"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Excel (.csv)
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!client}
+                    onClick={() => {
+                      if (!client) return;
+                      const range =
+                        reportRange === "all"
+                          ? undefined
+                          : reportRange === "custom"
+                          ? { from: reportFrom || undefined, to: reportTo || undefined }
+                          : {
+                              from: addDaysIso(
+                                todayIso,
+                                reportRange === "30d" ? -30 : -90
+                              ),
+                              to: todayIso,
+                            };
+                      openPrintableClientReport(
+                        client,
+                        brand.brandName,
+                        sessions,
+                        workoutLogs,
+                        range
+                      );
+                    }}
+                    className="rounded-full text-xs font-bold uppercase gap-1.5 px-4"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    PDF histórico
+                  </Button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!client}
-                  onClick={() =>
-                    client && downloadWorkoutHistoryCsv(client, workoutLogs)
-                  }
-                  className="text-xs gap-1.5"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Exportar Excel (.csv)
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={!client}
-                  onClick={() =>
-                    client &&
-                    openPrintableClientReport(
-                      client,
-                      brand.brandName,
-                      sessions,
-                      workoutLogs
-                    )
-                  }
-                  className="rounded-full text-xs font-bold uppercase gap-1.5 px-4"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Exportar PDF
-                </Button>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-widest text-brand-accent">
+                    2. Informe semanal ({formatWeekRangeLabel(weekStart)})
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Planificación completa de la semana con ejercicios y series,
+                    lista para enviar el lunes.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!client}
+                    onClick={async () => {
+                      if (!client) return;
+                      const txt = buildWeeklyWhatsAppSummary(
+                        client,
+                        brand.brandName,
+                        formatWeekRangeLabel(weekStart),
+                        sessions
+                      );
+                      await navigator.clipboard.writeText(txt);
+                      setCopiedWeekly(true);
+                      setTimeout(() => setCopiedWeekly(false), 2500);
+                    }}
+                    className="text-xs gap-1.5"
+                  >
+                    {copiedWeekly ? "¡Copiado para WhatsApp!" : "Copiar para WhatsApp"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!client}
+                    onClick={() =>
+                      client &&
+                      openPrintableWeeklyPlanReport(
+                        client,
+                        brand.brandName,
+                        formatWeekRangeLabel(weekStart),
+                        sessions
+                      )
+                    }
+                    className="rounded-full text-xs font-bold uppercase gap-1.5 px-4"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    PDF semanal
+                  </Button>
+                </div>
               </div>
             </div>
           </div>

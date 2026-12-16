@@ -16,8 +16,14 @@ function escapeCsvCell(value: unknown): string {
  */
 export function downloadWorkoutHistoryCsv(
   client: UserDoc,
-  logs: WorkoutLogDoc[]
+  logs: WorkoutLogDoc[],
+  range?: { from?: string; to?: string }
 ) {
+  const filtered = logs.filter((l) => {
+    if (range?.from && l.scheduledDate < range.from) return false;
+    if (range?.to && l.scheduledDate > range.to) return false;
+    return true;
+  });
   const headers = [
     "Fecha programada",
     "Fecha completado",
@@ -37,7 +43,7 @@ export function downloadWorkoutHistoryCsv(
 
   const rows: string[][] = [headers];
 
-  for (const log of logs) {
+  for (const log of filtered) {
     const mins = Math.round((log.durationSec || 0) / 60);
     for (const entry of log.entries ?? []) {
       for (const s of entry.sets ?? []) {
@@ -68,7 +74,11 @@ export function downloadWorkoutHistoryCsv(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `reporte_${client.firstName}_${client.lastName}.csv`
+  const suffix =
+    range?.from || range?.to
+      ? `_${range.from || "inicio"}_a_${range.to || "hoy"}`
+      : "_historico";
+  a.download = `reporte_${client.firstName}_${client.lastName}${suffix}.csv`
     .toLowerCase()
     .replace(/\s+/g, "_");
   document.body.appendChild(a);
@@ -94,10 +104,17 @@ export function openPrintableClientReport(
   client: UserDoc,
   brandName: string,
   sessions: ScheduledSessionDoc[],
-  logs: WorkoutLogDoc[]
+  logs: WorkoutLogDoc[],
+  range?: { from?: string; to?: string }
 ) {
   const win = window.open("", "_blank", "width=960,height=720");
   if (!win) return;
+
+  const filteredLogs = logs.filter((l) => {
+    if (range?.from && l.scheduledDate < range.from) return false;
+    if (range?.to && l.scheduledDate > range.to) return false;
+    return true;
+  });
 
   const sessionsHtml = sessions
     .map(
@@ -110,8 +127,8 @@ export function openPrintableClientReport(
     )
     .join("");
 
-  const logsHtml = logs
-    .slice(0, 15)
+  const logsHtml = filteredLogs
+    .slice(0, 50)
     .map(
       (l) => `
       <tr>
@@ -147,7 +164,7 @@ export function openPrintableClientReport(
     <h2>Sesiones programadas (${sessions.length})</h2>
     ${sessionsHtml || "<p style='font-size:12px;color:#71717a;'>Sin sesiones cargadas.</p>"}
 
-    <h2>Últimos entrenamientos completados (${logs.length})</h2>
+    <h2>Últimos entrenamientos completados (${filteredLogs.length})</h2>
     <table>
       <thead>
         <tr>
@@ -167,4 +184,124 @@ export function openPrintableClientReport(
   </body>
   </html>`);
   win.document.close();
+}
+
+
+function formatSetTarget(s: {
+  targetReps?: string;
+  targetWeight?: number | null;
+  targetTimeSec?: number | null;
+  restSec?: number | null;
+}): string {
+  const parts: string[] = [];
+  if (s.targetWeight) parts.push(`${s.targetWeight}kg`);
+  if (s.targetReps) parts.push(`${s.targetReps} reps`);
+  else if (s.targetTimeSec) parts.push(`${s.targetTimeSec}s`);
+  return parts.join(" × ") || "Completar";
+}
+
+/**
+ * Printable PDF of the current week's plan with full exercises & sets,
+ * ideal for sending to the athlete on Monday morning.
+ */
+export function openPrintableWeeklyPlanReport(
+  client: UserDoc,
+  brandName: string,
+  weekLabel: string,
+  weekSessions: ScheduledSessionDoc[]
+) {
+  const win = window.open("", "_blank", "width=960,height=720");
+  if (!win) return;
+
+  const sorted = [...weekSessions].sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+
+  const sessionsHtml = sorted
+    .map((s) => {
+      const blocksHtml = (s.phases ?? [])
+        .flatMap((ph) => ph.blocks ?? [])
+        .filter((b) => b.items.length > 0)
+        .map(
+          (b) => `
+          <div style="margin-top:8px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#52525b;">${escapeHtml(b.name)}</div>
+            <ul style="margin:4px 0 0 16px;padding:0;font-size:12px;">
+              ${b.items
+                .map((it) => {
+                  const first = it.sets?.[0];
+                  const summary = first
+                    ? `${it.sets.length} × ${formatSetTarget(first)}${first.restSec ? ` · ${first.restSec}s desc.` : ""}`
+                    : "";
+                  return `<li style="margin-bottom:3px;"><strong>${escapeHtml(it.exerciseNameSnapshot)}</strong>${summary ? ` — ${escapeHtml(summary)}` : ""}</li>`;
+                })
+                .join("")}
+            </ul>
+          </div>`
+        )
+        .join("");
+
+      return `
+      <div style="border:1px solid #d4d4d8;border-radius:8px;padding:12px;margin-bottom:10px;page-break-inside:avoid;">
+        <div style="font-size:11px;color:#52525b;text-transform:uppercase;">${escapeHtml(s.date)} · ${escapeHtml(s.type)}${s.estimatedMinutes ? ` · ${s.estimatedMinutes} min` : ""}</div>
+        <div style="font-size:16px;font-weight:800;margin-top:2px;">${escapeHtml(s.title)}</div>
+        ${s.coachNotes ? `<p style="font-size:12px;color:#3f3f46;margin:4px 0 0;">${escapeHtml(s.coachNotes)}</p>` : ""}
+        ${blocksHtml}
+      </div>`;
+    })
+    .join("");
+
+  win.document.write(`<!doctype html>
+  <html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Plan Semanal · ${escapeHtml(client.firstName)} ${escapeHtml(client.lastName)}</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; color: #18181b; padding: 28px; }
+      h1 { font-size: 22px; margin: 0; text-transform: uppercase; }
+      @media print { body { padding: 12px; } }
+    </style>
+  </head>
+  <body>
+    <div style="font-size:11px;text-transform:uppercase;color:#52525b;">${escapeHtml(brandName)} · Planificación semanal (${escapeHtml(weekLabel)})</div>
+    <h1>${escapeHtml(client.firstName)} ${escapeHtml(client.lastName)}</h1>
+    ${client.clientProfile?.goal ? `<div style="font-size:12px;color:#52525b;margin-top:4px;">Objetivo: ${escapeHtml(client.clientProfile.goal)}</div>` : ""}
+    <div style="margin-top:16px;">
+      ${sessionsHtml || "<p style='font-size:12px;color:#71717a;'>Sin sesiones planificadas para esta semana.</p>"}
+    </div>
+    <script>window.onload = () => window.print();</script>
+  </body>
+  </html>`);
+  win.document.close();
+}
+
+export function buildWeeklyWhatsAppSummary(
+  client: UserDoc,
+  brandName: string,
+  weekLabel: string,
+  weekSessions: ScheduledSessionDoc[]
+): string {
+  const sorted = [...weekSessions].sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+  const lines: string[] = [
+    `*${brandName}* · Planificación ${weekLabel}`,
+    `Hola ${client.firstName}, acá tienes tu semana:`,
+    "",
+  ];
+  for (const s of sorted) {
+    lines.push(`*${s.date}* — ${s.title}${s.estimatedMinutes ? ` (${s.estimatedMinutes} min)` : ""}`);
+    for (const ph of s.phases ?? []) {
+      for (const b of ph.blocks ?? []) {
+        for (const it of b.items ?? []) {
+          const first = it.sets?.[0];
+          const summary = first ? `${it.sets.length}×${formatSetTarget(first)}` : "";
+          lines.push(`  • ${it.exerciseNameSnapshot}${summary ? ` (${summary})` : ""}`);
+        }
+      }
+    }
+    if (s.coachNotes) lines.push(`  _${s.coachNotes}_`);
+    lines.push("");
+  }
+  return lines.join("\n").trim();
 }
