@@ -58,6 +58,15 @@ export function GuidedTourProvider({
     setRect(null);
   }, []);
 
+  useEffect(() => {
+    if (!activeTour) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") stopTour();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeTour, stopTour]);
+
   const startTour = useCallback(
     (tourId: string) => {
       const found = TOUR_DEFINITIONS.find((t) => t.id === tourId);

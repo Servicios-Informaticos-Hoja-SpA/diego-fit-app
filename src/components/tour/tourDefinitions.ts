@@ -30,10 +30,10 @@ export const TOUR_DEFINITIONS: TourDefinition[] = [
       },
       {
         id: "gc-2",
-        route: "/calendario",
-        title: "Calendario mensual",
+        route: "/historial",
+        title: "Calendario e historial",
         description:
-          "Revisa tus días completados, sesiones programadas y días de descanso en todo el mes.",
+          "Revisa tus días completados, sesiones programadas y el detalle de cada entrenamiento.",
       },
       {
         id: "gc-3",

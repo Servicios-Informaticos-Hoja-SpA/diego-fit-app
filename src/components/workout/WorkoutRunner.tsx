@@ -16,7 +16,9 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  List,
   Play,
+  Target,
   RefreshCw,
   Timer,
   Video,
@@ -892,7 +894,10 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                       : "var(--muted-foreground)",
                 }}
               >
-                Ejercicio actual ({activeIndex + 1}/{entries.length})
+                <span className="inline-flex items-center justify-center gap-1.5">
+                  <Target className="h-3.5 w-3.5" />
+                  Enfoque ({activeIndex + 1}/{entries.length})
+                </span>
               </button>
               <button
                 type="button"
@@ -907,8 +912,10 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                       : "var(--muted-foreground)",
                 }}
               >
-                Rutina completa ({summaryStats.completedSets}/
-                {summaryStats.totalSets} series)
+                <span className="inline-flex items-center justify-center gap-1.5">
+                  <List className="h-3.5 w-3.5" />
+                  Lista ({summaryStats.completedSets}/{summaryStats.totalSets})
+                </span>
               </button>
             </div>
 
@@ -1345,12 +1352,41 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 </div>
               </div>
               <div className="p-4">
-                <div className="text-xs text-muted-foreground">Volumen</div>
+                <div className="text-xs text-muted-foreground">Ejercicios</div>
                 <div className="text-xl font-black tabular-metrics mt-1">
-                  {summaryStats.totalVolumeKg} kg
+                  {entries.filter((e) => e.sets.some((st) => st.completed)).length} / {entries.length}
                 </div>
               </div>
             </div>
+            {entries.some((e) => e.sets.some((st) => st.completed && st.actualWeight)) && (
+              <div className="rounded-2xl border border-border bg-card p-4 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                  Mejores cargas de la sesión
+                </div>
+                <div className="divide-y divide-border">
+                  {entries
+                    .map((e) => {
+                      const maxW = Math.max(
+                        0,
+                        ...e.sets
+                          .filter((st) => st.completed && st.actualWeight)
+                          .map((st) => Number(st.actualWeight || 0))
+                      );
+                      return { name: e.exerciseNameSnapshot, maxW };
+                    })
+                    .filter((x) => x.maxW > 0)
+                    .slice(0, 5)
+                    .map((x) => (
+                      <div key={x.name} className="py-1.5 flex items-center justify-between text-xs">
+                        <span className="font-semibold truncate pr-2">{x.name}</span>
+                        <span className="font-black text-brand-accent tabular-metrics shrink-0">
+                          {x.maxW} kg
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
 
             {/* Optional Free Feedback with Suggested Topics */}
             <div className="rounded-2xl border border-border bg-card p-5 space-y-3">

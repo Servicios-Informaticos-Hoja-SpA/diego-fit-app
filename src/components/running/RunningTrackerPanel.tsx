@@ -45,8 +45,62 @@ export function RunningTrackerPanel({
   const [distanceKm, setDistanceKm] = useState("");
   const [durationMin, setDurationMin] = useState("");
   const [avgHr, setAvgHr] = useState("");
+  const [elevationGainM, setElevationGainM] = useState("");
   const [runNotes, setRunNotes] = useState("");
   const [savingRun, setSavingRun] = useState(false);
+
+  async function handleGpxFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const doc = new DOMParser().parseFromString(text, "application/xml");
+      const pts = Array.from(doc.querySelectorAll("trkpt"));
+      if (pts.length < 2) return;
+
+      const toRad = (d: number) => (d * Math.PI) / 180;
+      let distM = 0;
+      let elevGain = 0;
+      let prevLat = Number(pts[0].getAttribute("lat"));
+      let prevLon = Number(pts[0].getAttribute("lon"));
+      let prevEle = Number(pts[0].querySelector("ele")?.textContent ?? NaN);
+      const firstTime = pts[0].querySelector("time")?.textContent;
+      const lastTime = pts[pts.length - 1].querySelector("time")?.textContent;
+
+      for (let i = 1; i < pts.length; i++) {
+        const lat = Number(pts[i].getAttribute("lat"));
+        const lon = Number(pts[i].getAttribute("lon"));
+        const dLat = toRad(lat - prevLat);
+        const dLon = toRad(lon - prevLon);
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos(toRad(prevLat)) *
+            Math.cos(toRad(lat)) *
+            Math.sin(dLon / 2) ** 2;
+        distM += 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        prevLat = lat;
+        prevLon = lon;
+
+        const ele = Number(pts[i].querySelector("ele")?.textContent ?? NaN);
+        if (Number.isFinite(ele) && Number.isFinite(prevEle) && ele > prevEle) {
+          elevGain += ele - prevEle;
+        }
+        if (Number.isFinite(ele)) prevEle = ele;
+      }
+
+      if (distM > 50) setDistanceKm((distM / 1000).toFixed(2));
+      if (elevGain > 0) setElevationGainM(String(Math.round(elevGain)));
+      if (firstTime && lastTime) {
+        const sec = (new Date(lastTime).getTime() - new Date(firstTime).getTime()) / 1000;
+        if (sec > 30) setDurationMin((sec / 60).toFixed(1));
+        setRunDate(firstTime.slice(0, 10));
+      }
+      const nameNode = doc.querySelector("trk > name")?.textContent?.trim();
+      if (nameNode) setRunTitle(nameNode);
+    } catch {
+      // ignore invalid GPX
+    }
+  }
 
   const loadRuns = useCallback(() => {
     setReloadTick((n) => n + 1);
@@ -167,6 +221,7 @@ export function RunningTrackerPanel({
           distanceKm: km,
           movingTimeSec: Math.round(mins * 60),
           avgHr: avgHr ? Number(avgHr) : null,
+          elevationGainM: elevationGainM ? Number(elevationGainM) : null,
           notes: runNotes.trim(),
         }),
       });
@@ -175,6 +230,7 @@ export function RunningTrackerPanel({
         setDistanceKm("");
         setDurationMin("");
         setAvgHr("");
+        setElevationGainM("");
         setRunNotes("");
         await loadRuns();
       } else {
@@ -384,6 +440,21 @@ export function RunningTrackerPanel({
           onSubmit={handleSaveManualRun}
           className="space-y-4"
         >
+          <div className="rounded-xl border border-dashed border-border bg-secondary/20 p-3 flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              ¿Tienes archivo <strong>.GPX</strong> de tu reloj o app?
+            </span>
+            <label className="cursor-pointer rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold hover:border-brand-accent">
+              Importar .GPX
+              <input
+                type="file"
+                accept=".gpx,application/gpx+xml"
+                onChange={handleGpxFile}
+                className="hidden"
+              />
+            </label>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className={FIELD_LABEL_CLASS}>Fecha *</label>
@@ -407,7 +478,7 @@ export function RunningTrackerPanel({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className={FIELD_LABEL_CLASS}>Distancia (km) *</label>
               <input
@@ -443,6 +514,18 @@ export function RunningTrackerPanel({
                 value={avgHr}
                 onChange={(e) => setAvgHr(e.target.value)}
                 placeholder="152"
+                className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+              />
+            </div>
+            <div>
+              <label className={FIELD_LABEL_CLASS}>Desnivel + (m)</label>
+              <input
+                type="number"
+                min="0"
+                max="10000"
+                value={elevationGainM}
+                onChange={(e) => setElevationGainM(e.target.value)}
+                placeholder="120"
                 className={`${FIELD_INPUT_CLASS} tabular-metrics`}
               />
             </div>
