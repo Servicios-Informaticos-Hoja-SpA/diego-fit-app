@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { BrandMediaPlaceholder } from "@/components/media/YouTubeFacade";
+import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
 import { Button } from "@/components/ui/button";
 import {
   FIELD_INPUT_CLASS,
@@ -155,6 +156,7 @@ export function SessionEditor({
   const [libSearch, setLibSearch] = useState("");
   const [libMuscle, setLibMuscle] = useState<MuscleGroup | "">("");
   const [libPage, setLibPage] = useState(1);
+  const [previewBoardId, setPreviewBoardId] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
@@ -1516,37 +1518,70 @@ export function SessionEditor({
             <strong>Pizarras</strong>.
           </div>
         ) : (
-          <div className="space-y-2">
-            {tacticalBoards.map((board) => (
-              <button
-                key={board.id}
-                type="button"
-                onClick={() => {
-                  if (pickerTargetBlockId) {
-                    addItemsToBlock(pickerTargetBlockId, [
-                      buildTacticalItem(board),
-                    ]);
-                  }
-                  setPickerTargetBlockId(null);
-                }}
-                className="w-full flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/35 p-3.5 text-left hover:border-brand-complementary transition-colors"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold truncate">
-                    {board.title}
+          <div className="space-y-2.5">
+            {tacticalBoards.map((board) => {
+              const isPreview = previewBoardId === board.id;
+              return (
+                <div
+                  key={board.id}
+                  className="rounded-xl border border-border bg-secondary/35 p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate">
+                        {board.title}
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        {board.steps?.length || 1} paso(s) ·{" "}
+                        {board.pitchType === "full"
+                          ? "Cancha completa"
+                          : "Media cancha"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setPreviewBoardId(isPreview ? null : board.id)
+                        }
+                        className="text-xs h-8 px-3"
+                      >
+                        {isPreview ? "Ocultar" : "Ver"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          if (pickerTargetBlockId) {
+                            addItemsToBlock(pickerTargetBlockId, [
+                              buildTacticalItem(board),
+                            ]);
+                          }
+                          setPreviewBoardId(null);
+                          setPickerTargetBlockId(null);
+                        }}
+                        className="text-xs h-8 px-3 font-bold uppercase"
+                      >
+                        + Agregar
+                      </Button>
+                    </div>
                   </div>
-                  <div className="text-xs text-muted-foreground mt-0.5">
-                    {board.steps?.length || 1} paso(s) ·{" "}
-                    {board.pitchType === "full"
-                      ? "Cancha completa"
-                      : "Media cancha"}
-                  </div>
+                  {isPreview && (
+                    <div className="pt-2 border-t border-border">
+                      <TacticalBoardCanvas
+                        title={board.title}
+                        pitchType={board.pitchType}
+                        steps={board.steps}
+                        durationPerStepMs={board.durationPerStepMs}
+                        editable={false}
+                      />
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs font-bold uppercase text-brand-complementary shrink-0">
-                  + Agregar
-                </span>
-              </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </FormDrawer>
