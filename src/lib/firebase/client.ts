@@ -10,7 +10,7 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentSingleTabManager,
+  persistentMultipleTabManager,
   type Firestore,
 } from "firebase/firestore";
 
@@ -57,7 +57,7 @@ export function getFirebaseDb(): Firestore {
     try {
       cachedDb = initializeFirestore(app, {
         localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: true }),
+          tabManager: persistentMultipleTabManager(),
         }),
       });
       return cachedDb;

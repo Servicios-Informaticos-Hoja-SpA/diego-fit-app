@@ -6,6 +6,7 @@ import { Check, Copy, ExternalLink } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProfilePhotoCard } from "@/components/profile/ProfilePhotoCard";
+import { TutorialCenterCard } from "@/components/tour/TutorialCenterCard";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { Button } from "@/components/ui/button";
@@ -130,6 +131,7 @@ export default function CoachProfilePage() {
             PERFIL Y SUBMARCA
           </h1>
           <ProfilePhotoCard />
+          <TutorialCenterCard />
           <p className="text-xs text-muted-foreground mt-1">
             Tus alumnos heredarán automáticamente este nombre, logo y paleta de
             color al iniciar sesión.

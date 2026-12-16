@@ -221,7 +221,10 @@ export function RunningTrackerPanel({
   }, [distanceKm, durationMin]);
 
   return (
-    <div className="rounded-2xl border border-border bg-card overflow-hidden">
+    <div
+      data-tour="running-panel"
+      className="rounded-2xl border border-border bg-card overflow-hidden"
+    >
       <div className="p-4 sm:p-5 border-b border-border flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-brand-accent">

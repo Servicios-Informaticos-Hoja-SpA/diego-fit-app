@@ -54,6 +54,24 @@ export default function CoachExerciseLibraryPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [pageLimit, setPageLimit] = useState(9);
+
+  useEffect(() => {
+    function computeLimit() {
+      const h = window.innerHeight;
+      const w = window.innerWidth;
+      if (viewMode === "list") {
+        setPageLimit(Math.max(4, Math.min(10, Math.floor((h - 270) / 74))));
+      } else {
+        const cols = w >= 1280 ? 3 : w >= 768 ? 2 : 1;
+        const rows = h >= 850 ? 3 : 2;
+        setPageLimit(cols * rows);
+      }
+    }
+    computeLimit();
+    window.addEventListener("resize", computeLimit);
+    return () => window.removeEventListener("resize", computeLimit);
+  }, [viewMode]);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [externalConfigured, setExternalConfigured] = useState(false);
@@ -113,7 +131,7 @@ export default function CoachExerciseLibraryPage() {
           const params = new URLSearchParams({
             scope: scopeFilter,
             page: String(page),
-            limit: "12",
+            limit: String(pageLimit),
           });
           if (q.trim()) params.set("q", q.trim());
           if (muscle) params.set("muscle", muscle);
@@ -193,7 +211,7 @@ export default function CoachExerciseLibraryPage() {
           return a.name.localeCompare(b.name, "es");
         });
 
-        const limit = 12;
+        const limit = pageLimit;
         const totalItems = filtered.length;
         const pages = Math.max(1, Math.ceil(totalItems / limit));
         const safePage = Math.min(page, pages);
@@ -894,7 +912,7 @@ export default function CoachExerciseLibraryPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1.5 shrink-0 sm:w-80">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 shrink-0 sm:w-80">
                     <Button
                       size="sm"
                       variant="outline"

@@ -441,7 +441,7 @@ export default function CoachTemplatesPage() {
                 <Button
                   key={m}
                   onClick={() => startNew(m)}
-                  className="rounded-full font-bold uppercase tracking-wider h-10 px-4 gap-1.5"
+                  className="rounded-full font-bold uppercase tracking-wider h-10 px-2.5 sm:px-4 text-xs gap-1"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {label}
@@ -651,7 +651,7 @@ export default function CoachTemplatesPage() {
                   {visible.map((tpl) => (
                     <div
                       key={tpl.id}
-                      className="p-4 sm:px-5 flex items-center justify-between gap-4"
+                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div>
                         <div className="text-xs uppercase tracking-wider text-brand-accent font-semibold">

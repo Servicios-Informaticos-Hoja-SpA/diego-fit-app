@@ -141,6 +141,7 @@ export function SessionEditor({
 
   // Per-item expandable "Más" panel & per-set override panel
   const [advancedItemId, setAdvancedItemId] = useState<string | null>(null);
+  const [collapsedBlocks, setCollapsedBlocks] = useState<Record<string, boolean>>({});
   const [expandedSetsItemId, setExpandedSetsItemId] = useState<string | null>(
     null
   );
@@ -160,6 +161,10 @@ export function SessionEditor({
 
   const [saving, setSaving] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [runKind, setRunKind] = useState("Fondo / Rodaje");
+  const [runDistanceKm, setRunDistanceKm] = useState("");
+  const [runTargetPace, setRunTargetPace] = useState("");
+  const [runTargetZone, setRunTargetZone] = useState("");
 
   const filteredExercises = exercises.filter((ex) => {
     if (libMuscle && ex.primaryMuscle !== libMuscle) return false;
@@ -489,7 +494,17 @@ export function SessionEditor({
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean),
-        coachNotes: coachNotes.trim(),
+        coachNotes: [
+          type === "running"
+            ? [
+                `Tipo: ${runKind}`,
+                runDistanceKm ? `Distancia: ${runDistanceKm} km` : "",
+                runTargetPace ? `Ritmo objetivo: ${runTargetPace} /km` : "",
+                runTargetZone ? `Zona/FC: ${runTargetZone}` : "",
+              ].filter(Boolean).join(" · ")
+            : "",
+          coachNotes.trim(),
+        ].filter(Boolean).join("\n"),
         phases: type === "rest" ? [] : phases,
       });
     } finally {
@@ -570,7 +585,11 @@ export function SessionEditor({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ej. Tren inferior + Potencia"
+              placeholder={
+                type === "running"
+                  ? "Ej. Fondo suave 8K / Intervalos 6×400m"
+                  : "Ej. Tren inferior + Potencia"
+              }
               className={FIELD_INPUT_CLASS}
             />
           </div>
@@ -592,7 +611,11 @@ export function SessionEditor({
                 <input
                   value={focusTagsText}
                   onChange={(e) => setFocusTagsText(e.target.value)}
-                  placeholder="Fuerza, Pesos libres, Fútbol"
+                  placeholder={
+                    type === "running"
+                      ? "Fondo, Zona 2, Intervalos"
+                      : "Fuerza, Pesos libres, Fútbol"
+                  }
                   className={FIELD_INPUT_CLASS}
                 />
               </div>
@@ -619,6 +642,60 @@ export function SessionEditor({
           />
         </div>
       </div>
+      )}
+
+      {type === "running" && (
+        <div className="rounded-2xl border border-brand-accent/30 bg-card p-5 space-y-3">
+          <div className="text-xs font-bold uppercase tracking-widest text-brand-accent">
+            Parámetros de corrida
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className={FIELD_LABEL_CLASS}>Tipo de sesión</label>
+              <select
+                value={runKind}
+                onChange={(e) => setRunKind(e.target.value)}
+                className={FIELD_INPUT_CLASS}
+              >
+                <option value="Fondo / Rodaje">Fondo / Rodaje</option>
+                <option value="Intervalos / Pasadas">Intervalos / Pasadas</option>
+                <option value="Tempo / Umbral">Tempo / Umbral</option>
+                <option value="Regenerativo">Regenerativo</option>
+                <option value="Trail / Desnivel">Trail / Desnivel</option>
+              </select>
+            </div>
+            <div>
+              <label className={FIELD_LABEL_CLASS}>Distancia objetivo (km)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={runDistanceKm}
+                onChange={(e) => setRunDistanceKm(e.target.value)}
+                placeholder="Ej. 8.5"
+                className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+              />
+            </div>
+            <div>
+              <label className={FIELD_LABEL_CLASS}>Ritmo objetivo (min/km)</label>
+              <input
+                value={runTargetPace}
+                onChange={(e) => setRunTargetPace(e.target.value)}
+                placeholder="Ej. 5:15"
+                className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+              />
+            </div>
+            <div>
+              <label className={FIELD_LABEL_CLASS}>Zona / FC objetivo</label>
+              <input
+                value={runTargetZone}
+                onChange={(e) => setRunTargetZone(e.target.value)}
+                placeholder="Ej. Z2 · 140-152 bpm"
+                className={FIELD_INPUT_CLASS}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Full-Width Clean Builder */}
@@ -696,13 +773,15 @@ export function SessionEditor({
                 )}
               </div>
 
-              {phaseObj.blocks.map((block) => (
+              {phaseObj.blocks.map((block) => {
+                const isCollapsed = Boolean(collapsedBlocks[block.id]);
+                return (
                 <div
                   key={block.id}
                   className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4"
                 >
                   {/* Block Header */}
-                  <div className="flex flex-wrap items-end gap-2.5 border-b border-border pb-3">
+                  <div className={`flex flex-wrap items-end gap-2.5 ${isCollapsed ? "" : "border-b border-border pb-3"}`}>
                     <div className="flex-1 min-w-[160px]">
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
                         Nombre del bloque
@@ -814,6 +893,26 @@ export function SessionEditor({
                   </div>
 
                   {/* Block Items (Clean 1-line compact cards) */}
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="tabular-metrics">
+                      {block.items.length} ejercicio(s)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedBlocks((prev) => ({
+                          ...prev,
+                          [block.id]: !isCollapsed,
+                        }))
+                      }
+                      className="font-semibold text-brand-accent hover:underline"
+                    >
+                      {isCollapsed ? "Expandir ejercicios" : "Minimizar ejercicios"}
+                    </button>
+                  </div>
+
+                  {!isCollapsed && (
+                  <>
                   {block.items.length > 0 && (
                     <div className="divide-y divide-border">
                       {block.items.map((item, idx) => {
@@ -1281,8 +1380,11 @@ export function SessionEditor({
                       Agregar pizarra táctica ({tacticalBoards.length})
                     </Button>
                   </div>
+                  </>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ))}
         </div>

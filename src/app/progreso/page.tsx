@@ -187,14 +187,30 @@ export default function ClientProgressPage() {
             <div className="text-2xl font-black tabular-metrics mt-1.5">
               {stats.totalWorkouts}
             </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5 tabular-metrics">
+              {
+                logs.filter(
+                  (l) =>
+                    Date.now() - new Date(l.completedAt).getTime() <=
+                    30 * 86400000
+                ).length
+              }{" "}
+              en los últimos 30 días
+            </div>
           </div>
           <div className="p-4">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span className="h-1.5 w-1.5 rounded-full bg-foreground" />
-              Minutos totales
+              Duración promedio
             </div>
             <div className="text-2xl font-black tabular-metrics mt-1.5">
-              {stats.totalMinutes}
+              {stats.totalWorkouts > 0
+                ? Math.round(stats.totalMinutes / stats.totalWorkouts)
+                : 0}{" "}
+              min
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5 tabular-metrics">
+              {stats.totalMinutes} min acumulados
             </div>
           </div>
           <div className="p-4">
@@ -209,10 +225,39 @@ export default function ClientProgressPage() {
           <div className="p-4">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-              Volumen total
+              Series completadas
             </div>
             <div className="text-2xl font-black tabular-metrics mt-1.5">
-              {stats.totalVolumeKg.toLocaleString("es-CL")} kg
+              {logs.reduce(
+                (acc, l) =>
+                  acc +
+                  (l.entries ?? []).reduce(
+                    (eAcc, en) =>
+                      eAcc + (en.sets ?? []).filter((s) => s.completed).length,
+                    0
+                  ),
+                0
+              )}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5 tabular-metrics">
+              {logs
+                .filter(
+                  (l) =>
+                    Date.now() - new Date(l.completedAt).getTime() <=
+                    7 * 86400000
+                )
+                .reduce(
+                  (acc, l) =>
+                    acc +
+                    (l.entries ?? []).reduce(
+                      (eAcc, en) =>
+                        eAcc +
+                        (en.sets ?? []).filter((s) => s.completed).length,
+                      0
+                    ),
+                  0
+                )}{" "}
+              en los últimos 7 días
             </div>
           </div>
         </div>

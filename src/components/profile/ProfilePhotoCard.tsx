@@ -78,7 +78,10 @@ export function ProfilePhotoCard() {
   }
 
   return (
-    <div className="rounded-2xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div
+      data-tour="profile-photo"
+      className="rounded-2xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+    >
       <div className="flex items-center gap-4">
         <div className="h-16 w-16 rounded-full border border-border bg-secondary overflow-hidden flex items-center justify-center shrink-0">
           {profile.photoUrl ? (

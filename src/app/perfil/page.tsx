@@ -6,6 +6,7 @@ import { doc, updateDoc } from "firebase/firestore";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProfilePhotoCard } from "@/components/profile/ProfilePhotoCard";
+import { TutorialCenterCard } from "@/components/tour/TutorialCenterCard";
 import { Button } from "@/components/ui/button";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { PreferredUnit } from "@/types/user";
@@ -67,6 +68,7 @@ export default function ClientProfilePage() {
         </div>
 
         <ProfilePhotoCard />
+        <TutorialCenterCard />
 
         {/* Read-only coach-assigned info */}
         <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
@@ -100,6 +102,22 @@ export default function ClientProfilePage() {
               onChange={(e) => setPhone(e.target.value)}
               className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
             />
+          </div>
+
+          <div data-tour="intervals-id-input" className="space-y-1.5">
+            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              ID de Intervals.icu (opcional · Running)
+            </label>
+            <input
+              value={intervalsId}
+              onChange={(e) => setIntervalsId(e.target.value)}
+              placeholder="Ej. i12345"
+              className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Encuéntralo en intervals.icu → Settings para sincronizar tus
+              corridas en Progreso.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
