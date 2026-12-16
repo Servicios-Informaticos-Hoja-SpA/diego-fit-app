@@ -1,6 +1,6 @@
 import type { ExerciseMetricType } from "@/types/exercise";
 
-export type SessionType = "training" | "tactical" | "rest";
+export type SessionType = "training" | "tactical" | "running" | "rest";
 export type SessionPhaseKey = "pre" | "main" | "post";
 export type SessionStatus = "scheduled" | "in_progress" | "completed" | "missed";
 
@@ -20,6 +20,7 @@ export interface PrescribedSet {
   targetWeight?: number | null;
   targetTimeSec?: number | null;
   targetDistanceM?: number | null;
+  targetPaceSecPerKm?: number | null;
   targetRpe?: number | null;
   targetRir?: number | null;
   restSec?: number | null;

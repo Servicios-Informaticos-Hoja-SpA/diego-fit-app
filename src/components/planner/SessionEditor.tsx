@@ -526,7 +526,8 @@ export function SessionEditor({
             }}
             options={[
               { value: "training", label: "Entrenamiento" },
-              { value: "tactical", label: "Sesión táctica" },
+              { value: "running", label: "Corrida" },
+              { value: "tactical", label: "Táctica" },
               { value: "rest", label: "Descanso" },
             ]}
             className="w-full sm:max-w-md"

@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { ClientAssessmentPanel } from "@/components/assessment/ClientAssessmentPanel";
+import { RunningTrackerPanel } from "@/components/running/RunningTrackerPanel";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { SimpleLineChart } from "@/components/charts/SimpleLineChart";
 import { AppShell } from "@/components/layout/AppShell";
@@ -1899,6 +1900,14 @@ function CoachClientPlannerContent() {
             isReadOnly={isReadOnly}
             autoOpenNew={autoOpenAssessment}
             onAssessmentSaved={triggerReload}
+          />
+        )}
+
+        {activeTab === "progress" && (
+          <RunningTrackerPanel
+            clientId={clientId}
+            initialIntervalsAthleteId={client?.intervalsAthleteId ?? null}
+            canEditIntervalsId={!isReadOnly}
           />
         )}
 
