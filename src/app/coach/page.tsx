@@ -43,6 +43,7 @@ export default function CoachDashboardPage() {
   const [todos, setTodos] = useState<CoachTodo[]>([]);
   const [newTodoText, setNewTodoText] = useState("");
   const [savingTodo, setSavingTodo] = useState(false);
+  const [todoPage, setTodoPage] = useState(1);
   const [loading, setLoading] = useState(true);
 
   const [stats, setStats] = useState({
@@ -112,7 +113,7 @@ export default function CoachDashboardPage() {
               if (aPersonal !== bPersonal) return bPersonal - aPersonal;
               return (b.createdAt || "").localeCompare(a.createdAt || "");
             })
-            .slice(0, 5);
+            .slice(0, 3);
           setRecentExercises(loadedRecentExercises);
         }
 
@@ -173,7 +174,7 @@ export default function CoachDashboardPage() {
               .sort((a, b) =>
                 (b.createdAt || "").localeCompare(a.createdAt || "")
               )
-              .slice(0, 5);
+              .slice(0, 3);
             setRecentExercises(fbEx);
           }
           if (
@@ -224,7 +225,7 @@ export default function CoachDashboardPage() {
               .map((d) => ({ ...(d.data() as WorkoutLogDoc), id: d.id }))
               .filter((l) => Boolean(l.clientFeedback))
               .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
-              .slice(0, 5);
+              .slice(0, 3);
             setRecentFeedback(withFeedback);
           }
 
@@ -236,7 +237,7 @@ export default function CoachDashboardPage() {
                   a.updatedAt || a.createdAt || ""
                 )
               )
-              .slice(0, 5);
+              .slice(0, 3);
             setRecentBoards(latestBoards);
           }
         }
@@ -371,7 +372,7 @@ export default function CoachDashboardPage() {
                 : "Panel Entrenador · America/Santiago"}
             </div>
             <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              RESUMEN OPERATIVO
+              Hola {profile?.firstName || "Coach"}!
             </h1>
           </div>
 
@@ -507,7 +508,7 @@ export default function CoachDashboardPage() {
           </div>
 
           {/* Pending Tasks / Notes (completed auto-disappear after 24h) */}
-          <div className="lg:col-span-5 rounded-2xl border border-border bg-card h-fit">
+          <div className="lg:col-span-5 rounded-2xl border border-border bg-card min-h-[330px] flex flex-col">
             <div className="px-4 sm:px-5 py-3.5 border-b border-border flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
@@ -552,12 +553,14 @@ export default function CoachDashboardPage() {
             </form>
 
             {todos.length === 0 ? (
-              <div className="p-5 text-xs text-muted-foreground">
+              <div className="p-5 text-xs text-muted-foreground flex-1">
                 Sin tareas pendientes por ahora.
               </div>
             ) : (
-              <div className="divide-y divide-border">
-                {todos.map((todo) => (
+              <div className="divide-y divide-border flex-1">
+                {todos
+                  .slice((todoPage - 1) * 4, todoPage * 4)
+                  .map((todo) => (
                   <div
                     key={todo.id}
                     className="px-4 py-3 flex items-center justify-between gap-3"
@@ -606,6 +609,39 @@ export default function CoachDashboardPage() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+            {todos.length > 4 && (
+              <div className="px-4 py-2.5 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  Pág. {todoPage} / {Math.ceil(todos.length / 4)}
+                </span>
+                <div className="flex gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={todoPage <= 1}
+                    onClick={() => setTodoPage((p) => Math.max(1, p - 1))}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Anterior
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={todoPage >= Math.ceil(todos.length / 4)}
+                    onClick={() =>
+                      setTodoPage((p) =>
+                        Math.min(Math.ceil(todos.length / 4), p + 1)
+                      )
+                    }
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Siguiente
+                  </Button>
+                </div>
               </div>
             )}
           </div>
