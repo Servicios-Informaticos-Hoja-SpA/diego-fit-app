@@ -5,7 +5,14 @@ export type BenchmarkCategory =
   | "velocidad"
   | "resistencia"
   | "otro";
-export type BenchmarkUnit = "kg" | "reps" | "cm" | "seg" | "m" | "nivel";
+export type BenchmarkUnit =
+  | "kg"
+  | "reps"
+  | "cm"
+  | "seg"
+  | "m"
+  | "nivel"
+  | "libre";
 
 export interface AnthropometryData {
   weightKg?: number | null;
@@ -80,6 +87,7 @@ export const BENCHMARK_UNIT_LABELS: Record<BenchmarkUnit, string> = {
   seg: "seg",
   m: "m",
   nivel: "nivel",
+  libre: "",
 };
 
 export const ATHLETIC_ROM_PRESETS: Array<{

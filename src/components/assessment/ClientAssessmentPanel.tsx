@@ -13,17 +13,12 @@ import {
 import { ListCardSkeleton } from "@/components/ui/Skeletons";
 import { getSantiagoTodayIso } from "@/lib/date/santiago";
 import {
-  ATHLETIC_BENCHMARK_PRESETS,
-  ATHLETIC_ROM_PRESETS,
   BENCHMARK_CATEGORY_LABELS,
   BENCHMARK_UNIT_LABELS,
   ROM_UNIT_LABELS,
-  type BenchmarkCategory,
   type BenchmarkEntry,
-  type BenchmarkUnit,
   type ClientAssessmentDoc,
   type RomTestEntry,
-  type RomUnit,
 } from "@/types/assessment";
 import type { ExerciseDoc } from "@/types/exercise";
 
@@ -93,22 +88,14 @@ export function ClientAssessmentPanel({
   const [chestCm, setChestCm] = useState("");
   const [armCm, setArmCm] = useState("");
 
-  // Mobility / ROM list
+  // Legacy ROM list (kept for backwards compatibility; new form uses free tests)
   const [mobilityRom, setMobilityRom] = useState<RomTestEntry[]>([]);
-  const [customRomName, setCustomRomName] = useState("");
-  const [customRomUnit, setCustomRomUnit] = useState<RomUnit>("cm");
-  const [customRomBilateral, setCustomRomBilateral] = useState(true);
+  const [showPerimeters, setShowPerimeters] = useState(false);
 
-  // Benchmarks list
+  // Free-form specific tests
   const [benchmarks, setBenchmarks] = useState<BenchmarkEntry[]>([]);
-  const [customBenchName, setCustomBenchName] = useState("");
-  const [customBenchCategory, setCustomBenchCategory] =
-    useState<BenchmarkCategory>("fuerza");
-  const [customBenchUnit, setCustomBenchUnit] = useState<BenchmarkUnit>("kg");
 
-  // Synthesis
-  const [redFlags, setRedFlags] = useState("");
-  const [priorities, setPriorities] = useState("");
+  // Observations
   const [generalNotes, setGeneralNotes] = useState("");
 
   const [reloadTick, setReloadTick] = useState(0);
@@ -162,9 +149,8 @@ export function ClientAssessmentPanel({
     setChestCm("");
     setArmCm("");
     setMobilityRom([]);
+    setShowPerimeters(false);
     setBenchmarks([]);
-    setRedFlags("");
-    setPriorities("");
     setGeneralNotes("");
     setFormError(null);
     setDrawerOpen(true);
@@ -185,21 +171,19 @@ export function ClientAssessmentPanel({
     setCalfCm("");
     setChestCm("");
     setArmCm("");
-    setMobilityRom(
-      base.mobilityRom.map((r) => ({
-        id: uid("rom"),
-        name: r.name,
-        unit: r.unit,
-        bilateral: r.bilateral,
-        leftValue: "",
-        rightValue: "",
-        singleValue: "",
-        painFlag: false,
-        notes: "",
-      }))
+    setMobilityRom([]);
+    setShowPerimeters(
+      Boolean(
+        base.anthropometry.waistCm ||
+          base.anthropometry.hipCm ||
+          base.anthropometry.thighCm ||
+          base.anthropometry.calfCm ||
+          base.anthropometry.chestCm ||
+          base.anthropometry.armCm
+      )
     );
-    setBenchmarks(
-      base.benchmarks.map((b) => ({
+    setBenchmarks([
+      ...base.benchmarks.map((b) => ({
         id: uid("bm"),
         exerciseId: b.exerciseId ?? null,
         name: b.name,
@@ -207,109 +191,35 @@ export function ClientAssessmentPanel({
         value: "",
         unit: b.unit,
         notes: "",
-      }))
-    );
-    setRedFlags("");
-    setPriorities("");
+      })),
+      ...(base.mobilityRom ?? []).map((r) => ({
+        id: uid("bm"),
+        exerciseId: null,
+        name: r.name,
+        category: "otro" as const,
+        value: "",
+        unit: "libre" as const,
+        notes: "",
+      })),
+    ]);
     setGeneralNotes("");
     setFormError(null);
     setDrawerOpen(true);
   }
 
-  function addRomPreset(preset: (typeof ATHLETIC_ROM_PRESETS)[number]) {
-    if (mobilityRom.some((r) => r.name === preset.name)) return;
-    setMobilityRom((prev) => [
-      ...prev,
-      {
-        id: uid("rom"),
-        name: preset.name,
-        unit: preset.unit,
-        bilateral: preset.bilateral,
-        leftValue: "",
-        rightValue: "",
-        singleValue: "",
-        painFlag: false,
-        notes: "",
-      },
-    ]);
-  }
-
-  function addCustomRom() {
-    const trimmed = customRomName.trim();
-    if (!trimmed) return;
-    setMobilityRom((prev) => [
-      ...prev,
-      {
-        id: uid("rom"),
-        name: trimmed,
-        unit: customRomUnit,
-        bilateral: customRomBilateral,
-        leftValue: "",
-        rightValue: "",
-        singleValue: "",
-        painFlag: false,
-        notes: "",
-      },
-    ]);
-    setCustomRomName("");
-  }
-
-  function addBenchmarkPreset(
-    preset: (typeof ATHLETIC_BENCHMARK_PRESETS)[number]
-  ) {
+  function addFreeTest() {
     setBenchmarks((prev) => [
       ...prev,
       {
         id: uid("bm"),
         exerciseId: null,
-        name: preset.name,
-        category: preset.category,
+        name: "",
+        category: "otro",
         value: "",
-        unit: preset.unit,
+        unit: "libre",
         notes: "",
       },
     ]);
-  }
-
-  function addLibraryExerciseBenchmark(ex: ExerciseDoc) {
-    const unit: BenchmarkUnit =
-      ex.defaultMetricType === "time"
-        ? "seg"
-        : ex.defaultMetricType === "reps_only"
-        ? "reps"
-        : ex.defaultMetricType === "distance_time"
-        ? "m"
-        : "kg";
-    setBenchmarks((prev) => [
-      ...prev,
-      {
-        id: uid("bm"),
-        exerciseId: ex.id,
-        name: ex.name,
-        category: ex.category === "cardio" ? "resistencia" : "fuerza",
-        value: "",
-        unit,
-        notes: "",
-      },
-    ]);
-  }
-
-  function addCustomBenchmark() {
-    const trimmed = customBenchName.trim();
-    if (!trimmed) return;
-    setBenchmarks((prev) => [
-      ...prev,
-      {
-        id: uid("bm"),
-        exerciseId: null,
-        name: trimmed,
-        category: customBenchCategory,
-        value: "",
-        unit: customBenchUnit,
-        notes: "",
-      },
-    ]);
-    setCustomBenchName("");
   }
 
   async function handleSaveAssessment(e: React.FormEvent) {
@@ -320,7 +230,9 @@ export function ClientAssessmentPanel({
       const token = await getIdToken();
       if (!token) return;
 
-      const cleanBenchmarks = benchmarks.filter((b) => b.value.trim() !== "");
+      const cleanBenchmarks = benchmarks
+        .map((b) => ({ ...b, name: b.name.trim(), value: b.value.trim() }))
+        .filter((b) => b.name !== "" && b.value !== "");
       const cleanRom = mobilityRom.filter((r) =>
         r.bilateral
           ? Boolean(r.leftValue?.trim() || r.rightValue?.trim() || r.painFlag)
@@ -350,8 +262,8 @@ export function ClientAssessmentPanel({
           },
           mobilityRom: cleanRom,
           benchmarks: cleanBenchmarks,
-          redFlags: redFlags.trim(),
-          priorities: priorities.trim(),
+          redFlags: "",
+          priorities: "",
           generalNotes: generalNotes.trim(),
         }),
       });
@@ -473,11 +385,11 @@ export function ClientAssessmentPanel({
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-            Evaluación física, movilidad (ROM) y pruebas base
+            Evaluación física y pruebas específicas
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Registrá antropometría, rangos de movimiento bilaterales y marcas de
-            referencia para comparar evolución.
+            Medidas corporales y pruebas libres. Repetilas en el tiempo para
+            comparar la evolución.
           </p>
         </div>
 
@@ -531,9 +443,9 @@ export function ClientAssessmentPanel({
             Sin evaluaciones registradas
           </div>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            Cargá una evaluación inicial opcional con medidas corporales,
-            pruebas de movilidad/ROM y ejercicios base para usar como línea de
-            partida de {clientName}.
+            Cargá una evaluación inicial opcional con medidas corporales y
+            pruebas específicas para usar como línea de partida de{" "}
+            {clientName}.
           </p>
           {!isReadOnly && (
             <Button
@@ -727,7 +639,7 @@ export function ClientAssessmentPanel({
           {activeAssessment.benchmarks.length > 0 && (
             <div className="rounded-2xl border border-border bg-card overflow-hidden">
               <div className="px-5 py-3 border-b border-border text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                Ejercicios y pruebas base (Benchmarks)
+                Pruebas específicas
               </div>
               <div className="divide-y divide-border">
                 {activeAssessment.benchmarks.map((bm) => {
@@ -749,8 +661,14 @@ export function ClientAssessmentPanel({
                       <div>
                         <div className="text-sm font-semibold">{bm.name}</div>
                         <div className="text-xs text-muted-foreground">
-                          {BENCHMARK_CATEGORY_LABELS[bm.category]}
-                          {bm.notes ? ` · ${bm.notes}` : ""}
+                          {[
+                            bm.category !== "otro"
+                              ? BENCHMARK_CATEGORY_LABELS[bm.category]
+                              : "",
+                            bm.notes ?? "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </div>
                       </div>
                       <div className="text-right tabular-metrics shrink-0">
@@ -924,349 +842,78 @@ export function ClientAssessmentPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {[
-                { label: "Cintura (cm)", val: waistCm, set: setWaistCm },
-                { label: "Cadera (cm)", val: hipCm, set: setHipCm },
-                { label: "Muslo (cm)", val: thighCm, set: setThighCm },
-                { label: "Gemelo (cm)", val: calfCm, set: setCalfCm },
-                { label: "Pecho (cm)", val: chestCm, set: setChestCm },
-                { label: "Brazo (cm)", val: armCm, set: setArmCm },
-              ].map((f) => (
-                <div key={f.label}>
-                  <label className={FIELD_LABEL_CLASS}>{f.label}</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min={0}
-                    value={f.val}
-                    onChange={(e) => f.set(e.target.value)}
-                    placeholder="—"
-                    className={`${FIELD_INPUT_CLASS} tabular-metrics`}
-                  />
-                </div>
-              ))}
-            </div>
-          </FormSection>
-
-          {/* 2. Mobility & ROM */}
-          <FormSection
-            title="2. Movilidad y Rangos de Movimiento (ROM / FMS)"
-            description="Agregá pruebas estándar deportivas/fútbol con un clic o creá una personalizada. Detecta asimetrías automáticamente."
-          >
-            <div className="flex flex-wrap gap-1.5">
-              {ATHLETIC_ROM_PRESETS.map((preset) => {
-                const alreadyAdded = mobilityRom.some(
-                  (r) => r.name === preset.name
-                );
-                return (
-                  <button
-                    key={preset.name}
-                    type="button"
-                    disabled={alreadyAdded}
-                    onClick={() => addRomPreset(preset)}
-                    title={preset.hint}
-                    className={`px-2.5 py-1.5 rounded-xl border text-xs transition-colors ${
-                      alreadyAdded
-                        ? "border-brand-accent/40 bg-brand-accent/10 text-muted-foreground opacity-60"
-                        : "border-border bg-secondary/40 text-foreground hover:border-brand-accent"
-                    }`}
-                  >
-                    + {preset.name}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Custom ROM adder */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
-              <input
-                value={customRomName}
-                onChange={(e) => setCustomRomName(e.target.value)}
-                placeholder="Otra prueba de ROM / movilidad..."
-                className={`${FIELD_INPUT_CLASS} sm:col-span-5 py-2 text-xs`}
-              />
-              <select
-                value={customRomUnit}
-                onChange={(e) => setCustomRomUnit(e.target.value as RomUnit)}
-                className={`${FIELD_INPUT_CLASS} sm:col-span-3 py-2 text-xs`}
-              >
-                {Object.entries(ROM_UNIT_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <label className="sm:col-span-2 flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={customRomBilateral}
-                  onChange={(e) => setCustomRomBilateral(e.target.checked)}
-                />
-                Izq/Der
-              </label>
-              <Button
+            <div>
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                onClick={addCustomRom}
-                className="sm:col-span-2 h-9 text-xs"
+                onClick={() => setShowPerimeters((v) => !v)}
+                className="text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
               >
-                Agregar
-              </Button>
-            </div>
-
-            {mobilityRom.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                {mobilityRom.map((rom, idx) => (
-                  <div
-                    key={rom.id}
-                    className="rounded-xl border border-border bg-secondary/25 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold">
-                        {rom.name}{" "}
-                        <span className="text-muted-foreground font-normal">
-                          ({ROM_UNIT_LABELS[rom.unit]})
-                        </span>
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <label className="flex items-center gap-1 text-[11px] text-destructive cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(rom.painFlag)}
-                            onChange={(e) =>
-                              setMobilityRom((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx
-                                    ? { ...r, painFlag: e.target.checked }
-                                    : r
-                                )
-                              )
-                            }
-                          />
-                          Dolor
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMobilityRom((prev) =>
-                              prev.filter((_, i) => i !== idx)
-                            )
-                          }
-                          className="text-muted-foreground hover:text-destructive"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {rom.bilateral ? (
-                        <>
-                          {rom.unit === "si_no" ? (
-                            <>
-                              <select
-                                value={rom.leftValue || ""}
-                                onChange={(e) =>
-                                  setMobilityRom((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx
-                                        ? { ...r, leftValue: e.target.value }
-                                        : r
-                                    )
-                                  )
-                                }
-                                className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs"
-                              >
-                                <option value="">Izquierda...</option>
-                                <option value="Óptimo">Izq: Óptimo</option>
-                                <option value="Limitado">Izq: Limitado</option>
-                              </select>
-                              <select
-                                value={rom.rightValue || ""}
-                                onChange={(e) =>
-                                  setMobilityRom((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx
-                                        ? { ...r, rightValue: e.target.value }
-                                        : r
-                                    )
-                                  )
-                                }
-                                className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs"
-                              >
-                                <option value="">Derecha...</option>
-                                <option value="Óptimo">Der: Óptimo</option>
-                                <option value="Limitado">Der: Limitado</option>
-                              </select>
-                            </>
-                          ) : (
-                            <>
-                              <input
-                                value={rom.leftValue || ""}
-                                onChange={(e) =>
-                                  setMobilityRom((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx
-                                        ? { ...r, leftValue: e.target.value }
-                                        : r
-                                    )
-                                  )
-                                }
-                                placeholder={`Izq (${ROM_UNIT_LABELS[rom.unit]})`}
-                                className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs tabular-metrics"
-                              />
-                              <input
-                                value={rom.rightValue || ""}
-                                onChange={(e) =>
-                                  setMobilityRom((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx
-                                        ? { ...r, rightValue: e.target.value }
-                                        : r
-                                    )
-                                  )
-                                }
-                                placeholder={`Der (${ROM_UNIT_LABELS[rom.unit]})`}
-                                className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs tabular-metrics"
-                              />
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        <input
-                          value={rom.singleValue || ""}
-                          onChange={(e) =>
-                            setMobilityRom((prev) =>
-                              prev.map((r, i) =>
-                                i === idx
-                                  ? { ...r, singleValue: e.target.value }
-                                  : r
-                              )
-                            )
-                          }
-                          placeholder={`Valor (${ROM_UNIT_LABELS[rom.unit]})`}
-                          className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs tabular-metrics sm:col-span-2"
-                        />
-                      )}
-
+                {showPerimeters ? "− Ocultar perímetros" : "+ Mostrar perímetros (opcional)"}
+              </button>
+              {showPerimeters && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
+                  {[
+                    { label: "Cintura (cm)", val: waistCm, set: setWaistCm },
+                    { label: "Cadera (cm)", val: hipCm, set: setHipCm },
+                    { label: "Muslo (cm)", val: thighCm, set: setThighCm },
+                    { label: "Gemelo (cm)", val: calfCm, set: setCalfCm },
+                    { label: "Pecho (cm)", val: chestCm, set: setChestCm },
+                    { label: "Brazo (cm)", val: armCm, set: setArmCm },
+                  ].map((f) => (
+                    <div key={f.label}>
+                      <label className={FIELD_LABEL_CLASS}>{f.label}</label>
                       <input
-                        value={rom.notes || ""}
-                        onChange={(e) =>
-                          setMobilityRom((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, notes: e.target.value } : r
-                            )
-                          )
-                        }
-                        placeholder="Observación breve..."
-                        className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs"
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        value={f.val}
+                        onChange={(e) => f.set(e.target.value)}
+                        placeholder="—"
+                        className={`${FIELD_INPUT_CLASS} tabular-metrics`}
                       />
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
           </FormSection>
 
-          {/* 3. Exercise & Performance Benchmarks */}
+          {/* 2. Free-form specific tests */}
           <FormSection
-            title="3. Ejercicios y pruebas base (Benchmarks)"
-            description="Elegí pruebas atléticas, ejercicios de tu biblioteca o creá cualquier medición base."
+            title="2. Pruebas específicas"
+            description="Campos libres: escribí el nombre de la prueba y el resultado tal como lo medís (ej. «Rodilla a pared» → «Izq 11 cm / Der 9 cm»)."
           >
-            <div className="flex flex-wrap gap-1.5">
-              {ATHLETIC_BENCHMARK_PRESETS.map((preset) => (
-                <button
-                  key={preset.name}
-                  type="button"
-                  onClick={() => addBenchmarkPreset(preset)}
-                  className="px-2.5 py-1.5 rounded-xl border border-border bg-secondary/40 text-xs text-foreground hover:border-brand-accent transition-colors"
-                >
-                  + {preset.name}
-                </button>
+            <datalist id="assessment-test-suggestions">
+              {exercises.map((ex) => (
+                <option key={ex.id} value={ex.name} />
               ))}
-            </div>
-
-            {exercises.length > 0 && (
-              <div>
-                <label className={FIELD_LABEL_CLASS}>
-                  Agregar ejercicio de tu biblioteca
-                </label>
-                <select
-                  defaultValue=""
-                  onChange={(e) => {
-                    const ex = exercises.find((x) => x.id === e.target.value);
-                    if (ex) addLibraryExerciseBenchmark(ex);
-                    e.target.value = "";
-                  }}
-                  className={`${FIELD_INPUT_CLASS} py-2 text-xs`}
-                >
-                  <option value="">Seleccionar ejercicio para medir...</option>
-                  {exercises.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* Custom Benchmark Adder */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-              <input
-                value={customBenchName}
-                onChange={(e) => setCustomBenchName(e.target.value)}
-                placeholder="Otra prueba o ejercicio..."
-                className={`${FIELD_INPUT_CLASS} sm:col-span-5 py-2 text-xs`}
-              />
-              <select
-                value={customBenchCategory}
-                onChange={(e) =>
-                  setCustomBenchCategory(e.target.value as BenchmarkCategory)
-                }
-                className={`${FIELD_INPUT_CLASS} sm:col-span-3 py-2 text-xs`}
-              >
-                {Object.entries(BENCHMARK_CATEGORY_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={customBenchUnit}
-                onChange={(e) =>
-                  setCustomBenchUnit(e.target.value as BenchmarkUnit)
-                }
-                className={`${FIELD_INPUT_CLASS} sm:col-span-2 py-2 text-xs`}
-              >
-                {Object.entries(BENCHMARK_UNIT_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addCustomBenchmark}
-                className="sm:col-span-2 h-9 text-xs"
-              >
-                Agregar
-              </Button>
-            </div>
+            </datalist>
 
             {benchmarks.length > 0 && (
-              <div className="space-y-2 pt-2">
+              <div className="space-y-2">
+                <div className="hidden sm:grid grid-cols-12 gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span className="col-span-5">Prueba</span>
+                  <span className="col-span-3">Resultado</span>
+                  <span className="col-span-3">Nota</span>
+                </div>
                 {benchmarks.map((bm, idx) => (
                   <div
                     key={bm.id}
-                    className="rounded-xl border border-border bg-secondary/25 p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-border bg-secondary/20 p-2 sm:p-1.5"
                   >
-                    <div className="sm:col-span-4 text-xs font-bold truncate">
-                      {bm.name}
-                    </div>
+                    <input
+                      list="assessment-test-suggestions"
+                      value={bm.name}
+                      onChange={(e) =>
+                        setBenchmarks((prev) =>
+                          prev.map((b, i) =>
+                            i === idx ? { ...b, name: e.target.value } : b
+                          )
+                        )
+                      }
+                      placeholder="Nombre de la prueba"
+                      className={`${FIELD_INPUT_CLASS} sm:col-span-5 py-2 text-xs`}
+                    />
                     <input
                       value={bm.value}
                       onChange={(e) =>
@@ -1276,8 +923,12 @@ export function ClientAssessmentPanel({
                           )
                         )
                       }
-                      placeholder={`Marca (${BENCHMARK_UNIT_LABELS[bm.unit]})`}
-                      className="sm:col-span-3 rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs tabular-metrics"
+                      placeholder={
+                        bm.unit !== "libre"
+                          ? `Resultado (${BENCHMARK_UNIT_LABELS[bm.unit]})`
+                          : "Resultado"
+                      }
+                      className={`${FIELD_INPUT_CLASS} sm:col-span-3 py-2 text-xs tabular-metrics`}
                     />
                     <input
                       value={bm.notes || ""}
@@ -1288,18 +939,19 @@ export function ClientAssessmentPanel({
                           )
                         )
                       }
-                      placeholder="Nota (ej. 5RM, RIR 2)"
-                      className="sm:col-span-4 rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs"
+                      placeholder="Nota opcional"
+                      className={`${FIELD_INPUT_CLASS} sm:col-span-3 py-2 text-xs`}
                     />
-                    <div className="sm:col-span-1 flex justify-end">
+                    <div className="sm:col-span-1 flex justify-end sm:justify-center">
                       <button
                         type="button"
+                        aria-label="Quitar prueba"
                         onClick={() =>
                           setBenchmarks((prev) =>
                             prev.filter((_, i) => i !== idx)
                           )
                         }
-                        className="text-muted-foreground hover:text-destructive"
+                        className="p-2 text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1308,42 +960,28 @@ export function ClientAssessmentPanel({
                 ))}
               </div>
             )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={addFreeTest}
+              className="h-9 text-xs gap-1.5 rounded-full px-4"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Agregar prueba
+            </Button>
           </FormSection>
 
-          {/* 4. Synthesis */}
-          <FormSection title="4. Síntesis y prioridades (opcional)">
-            <div>
-              <label className={FIELD_LABEL_CLASS}>
-                Alertas / molestias detectadas
-              </label>
-              <input
-                value={redFlags}
-                onChange={(e) => setRedFlags(e.target.value)}
-                placeholder="Ej. Limitación en dorsiflexión tobillo derecho (-2 cm)"
-                className={FIELD_INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={FIELD_LABEL_CLASS}>
-                Prioridades del próximo bloque
-              </label>
-              <input
-                value={priorities}
-                onChange={(e) => setPriorities(e.target.value)}
-                placeholder="Ej. Movilidad de tobillo + fuerza unilateral de cadena posterior"
-                className={FIELD_INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={FIELD_LABEL_CLASS}>Observaciones generales</label>
-              <textarea
-                rows={2}
-                value={generalNotes}
-                onChange={(e) => setGeneralNotes(e.target.value)}
-                placeholder="Notas adicionales de la sesión de evaluación..."
-                className={FIELD_INPUT_CLASS}
-              />
-            </div>
+          {/* 3. General notes */}
+          <FormSection title="3. Observaciones generales (opcional)">
+            <textarea
+              rows={3}
+              value={generalNotes}
+              onChange={(e) => setGeneralNotes(e.target.value)}
+              placeholder="Molestias, prioridades, contexto de la evaluación..."
+              className={FIELD_INPUT_CLASS}
+            />
           </FormSection>
 
           {formError && (

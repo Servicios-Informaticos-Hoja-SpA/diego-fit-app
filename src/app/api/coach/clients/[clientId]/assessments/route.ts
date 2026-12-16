@@ -58,8 +58,8 @@ const createAssessmentSchema = z.object({
           "resistencia",
           "otro",
         ]),
-        value: z.string().trim().min(1).max(32),
-        unit: z.enum(["kg", "reps", "cm", "seg", "m", "nivel"]),
+        value: z.string().trim().min(1).max(80),
+        unit: z.enum(["kg", "reps", "cm", "seg", "m", "nivel", "libre"]),
         notes: z.string().trim().max(300).optional(),
       })
     )
