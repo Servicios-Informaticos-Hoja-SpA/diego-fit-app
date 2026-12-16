@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
+import { ProfilePhotoCard } from "@/components/profile/ProfilePhotoCard";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { Button } from "@/components/ui/button";

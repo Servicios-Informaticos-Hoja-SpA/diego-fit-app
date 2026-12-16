@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { doc, updateDoc } from "firebase/firestore";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
+import { ProfilePhotoCard } from "@/components/profile/ProfilePhotoCard";
 import { Button } from "@/components/ui/button";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { PreferredUnit } from "@/types/user";
@@ -62,6 +63,8 @@ export default function ClientProfilePage() {
             MI PERFIL
           </h1>
         </div>
+
+        <ProfilePhotoCard />
 
         {/* Read-only coach-assigned info */}
         <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
