@@ -19,12 +19,14 @@ import {
 interface RunningTrackerPanelProps {
   clientId: string;
   initialIntervalsAthleteId?: string | null;
+  hasPersonalIntervalsKey?: boolean;
   canEditIntervalsId?: boolean;
 }
 
 export function RunningTrackerPanel({
   clientId,
   initialIntervalsAthleteId = null,
+  hasPersonalIntervalsKey = false,
   canEditIntervalsId = false,
 }: RunningTrackerPanelProps) {
   const { getIdToken } = useAuth();
@@ -316,12 +318,12 @@ export function RunningTrackerPanel({
             </div>
           )}
 
-          {(athleteId || canEditIntervalsId) && (
+          {(athleteId || hasPersonalIntervalsKey || canEditIntervalsId) && (
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={syncing || !athleteId.trim()}
+              disabled={syncing || (!athleteId.trim() && !hasPersonalIntervalsKey)}
               onClick={handleSyncIntervals}
               className="rounded-full h-8 text-xs gap-1.5"
             >

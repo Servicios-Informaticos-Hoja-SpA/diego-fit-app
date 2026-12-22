@@ -242,7 +242,12 @@ export default function ClientTodayPage() {
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 space-y-4">
-              {daySessions.map((sess) => {
+              {daySessions.length > 1 && (
+                <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground px-1">
+                  {daySessions.length} sesiones programadas este día
+                </div>
+              )}
+              {daySessions.map((sess, sessIdx) => {
                 const preCount =
                   sess.phases
                     .find((p) => p.phase === "pre")
@@ -299,11 +304,18 @@ export default function ClientTodayPage() {
                         />
                         {sess.type === "rest"
                           ? "Descanso / Recuperación"
+                          : sess.type === "running"
+                          ? `Corrida${sess.focusTags.length > 0 ? ` · ${sess.focusTags.join(" · ")}` : ""}`
                           : sess.focusTags.length > 0
                           ? sess.focusTags.join(" · ")
                           : sess.type === "tactical"
                           ? "Táctica · Cancha"
                           : "Entrenamiento"}
+                        {daySessions.length > 1 && (
+                          <span className="text-[10px] text-muted-foreground font-normal">
+                            ({sessIdx + 1}/{daySessions.length})
+                          </span>
+                        )}
                       </span>
                       <span className="tabular-metrics text-muted-foreground">
                         {sess.status === "completed"
@@ -327,7 +339,9 @@ export default function ClientTodayPage() {
                       )}
                     </div>
 
-                    {sess.type !== "rest" && (
+                    {sess.type !== "rest" &&
+                      (preCount + mainCount + postCount > 0 ||
+                        sess.type !== "running") && (
                       <div className="grid grid-cols-3 pt-3 border-t border-border divide-x divide-border text-xs">
                         <div className="pr-3">
                           <div className="uppercase tracking-wider text-muted-foreground">
@@ -363,17 +377,45 @@ export default function ClientTodayPage() {
                             Tu entrenador está dirigiendo y registrando esta
                             sesión en vivo.
                           </div>
+                        ) : sess.type === "running" &&
+                          preCount + mainCount + postCount === 0 ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <Link
+                              href="/progreso"
+                              className="inline-flex w-full h-11 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg text-xs font-extrabold uppercase tracking-wider"
+                            >
+                              Registrar / Sincronizar corrida
+                            </Link>
+                            <Link
+                              href={`/entrenar/${sess.id}`}
+                              className="inline-flex w-full h-11 items-center justify-center rounded-full border border-border bg-secondary/40 text-xs font-bold uppercase tracking-wider"
+                            >
+                              {sess.status === "completed"
+                                ? "Revisar sesión"
+                                : "Marcar completada"}
+                            </Link>
+                          </div>
                         ) : (
-                          <Link
-                            href={`/entrenar/${sess.id}`}
-                            className="inline-flex w-full h-11 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg text-xs font-extrabold uppercase tracking-wider"
-                          >
-                            {sess.status === "completed"
-                              ? "Revisar sesión"
-                              : isMissed
-                              ? "Completar sesión pendiente"
-                              : "Ver sesión e iniciar"}
-                          </Link>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <Link
+                              href={`/entrenar/${sess.id}`}
+                              className="inline-flex w-full h-11 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg text-xs font-extrabold uppercase tracking-wider"
+                            >
+                              {sess.status === "completed"
+                                ? "Revisar sesión"
+                                : isMissed
+                                ? "Completar sesión pendiente"
+                                : "Ver sesión e iniciar"}
+                            </Link>
+                            {sess.type === "running" && (
+                              <Link
+                                href="/progreso"
+                                className="inline-flex w-full sm:w-auto sm:px-5 h-11 items-center justify-center rounded-full border border-border bg-secondary/40 text-xs font-bold uppercase tracking-wider shrink-0"
+                              >
+                                Cargar corrida / .GPX
+                              </Link>
+                            )}
+                          </div>
                         )}
                       </>
                     )}

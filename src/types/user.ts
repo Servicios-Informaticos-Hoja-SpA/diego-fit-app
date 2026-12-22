@@ -68,6 +68,7 @@ export interface UserDoc {
   preferredTheme: PreferredTheme;
   autoPlayVideos?: boolean;
   intervalsAthleteId?: string | null;
+  intervalsApiKey?: string | null;
   branding?: CoachBranding;
   subscription?: CoachSubscription;
   clientProfile?: ClientProfileData;

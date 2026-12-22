@@ -18,7 +18,8 @@ const syncSchema = z.object({
 
 const linkSchema = z.object({
   clientId: z.string().min(1).optional(),
-  intervalsAthleteId: z.string().trim().max(64).nullable(),
+  intervalsAthleteId: z.string().trim().max(64).nullable().optional(),
+  intervalsApiKey: z.string().trim().max(128).nullable().optional(),
 });
 
 const RUN_TYPES = new Set([
@@ -78,17 +79,22 @@ export async function PATCH(request: Request) {
       auth.uid,
       auth.role
     );
-    const cleanId = parsed.data.intervalsAthleteId?.trim() || null;
+    const updatePatch: Record<string, unknown> = {
+      updatedAt: new Date().toISOString(),
+    };
+    if (parsed.data.intervalsAthleteId !== undefined) {
+      updatePatch.intervalsAthleteId =
+        parsed.data.intervalsAthleteId?.trim() || null;
+    }
+    if (parsed.data.intervalsApiKey !== undefined) {
+      updatePatch.intervalsApiKey = parsed.data.intervalsApiKey?.trim() || null;
+    }
 
-    await getAdminDb()
-      .collection("users")
-      .doc(user.uid)
-      .update({
-        intervalsAthleteId: cleanId,
-        updatedAt: new Date().toISOString(),
-      });
+    await getAdminDb().collection("users").doc(user.uid).update(updatePatch);
 
-    return NextResponse.json({ intervalsAthleteId: cleanId });
+    return NextResponse.json({
+      intervalsAthleteId: updatePatch.intervalsAthleteId ?? user.intervalsAthleteId ?? null,
+    });
   } catch (error) {
     return handleApiError(error);
   }
@@ -97,14 +103,6 @@ export async function PATCH(request: Request) {
 export async function POST(request: Request) {
   try {
     const auth = await verifyServerAuth(request);
-    const apiKey = process.env.INTERVALS_API_KEY?.trim();
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: "INTERVALS_API_KEY no configurada en el servidor." },
-        { status: 500 }
-      );
-    }
-
     const body = await request.json().catch(() => ({}));
     const parsed = syncSchema.safeParse(body);
     if (!parsed.success) {
@@ -117,13 +115,27 @@ export async function POST(request: Request) {
       auth.role
     );
 
+    const personalKey = user.intervalsApiKey?.trim() || "";
+    const apiKey = personalKey || process.env.INTERVALS_API_KEY?.trim() || "";
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          error:
+            "Falta configurar la API Key de Intervals.icu (puedes pegar tu clave personal en Mi Perfil).",
+        },
+        { status: 400 }
+      );
+    }
+
     const athleteId =
-      parsed.data.athleteId || user.intervalsAthleteId?.trim() || "";
+      parsed.data.athleteId ||
+      user.intervalsAthleteId?.trim() ||
+      (personalKey ? "0" : "");
     if (!athleteId) {
       return NextResponse.json(
         {
           error:
-            "Este alumno aún no tiene configurado su ID de Intervals.icu.",
+            "Configurá tu Athlete ID o tu API Key personal de Intervals.icu en Mi Perfil.",
         },
         { status: 400 }
       );

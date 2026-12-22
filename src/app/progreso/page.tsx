@@ -34,6 +34,7 @@ export default function ClientProgressPage() {
   const [selectedExerciseName, setSelectedExerciseName] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
+  const [nowMs] = useState(() => Date.now());
 
   // New body weight entry
   const [newWeight, setNewWeight] = useState("");
@@ -191,7 +192,7 @@ export default function ClientProgressPage() {
               {
                 logs.filter(
                   (l) =>
-                    Date.now() - new Date(l.completedAt).getTime() <=
+                    nowMs - new Date(l.completedAt).getTime() <=
                     30 * 86400000
                 ).length
               }{" "}
@@ -243,7 +244,7 @@ export default function ClientProgressPage() {
               {logs
                 .filter(
                   (l) =>
-                    Date.now() - new Date(l.completedAt).getTime() <=
+                    nowMs - new Date(l.completedAt).getTime() <=
                     7 * 86400000
                 )
                 .reduce(
@@ -398,6 +399,7 @@ export default function ClientProgressPage() {
           <RunningTrackerPanel
             clientId={profile.uid}
             initialIntervalsAthleteId={profile.intervalsAthleteId ?? null}
+            hasPersonalIntervalsKey={Boolean(profile.intervalsApiKey)}
             canEditIntervalsId={true}
           />
         )}

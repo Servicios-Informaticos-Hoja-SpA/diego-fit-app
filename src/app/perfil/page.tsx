@@ -17,6 +17,7 @@ export default function ClientProfilePage() {
 
   const [phone, setPhone] = useState(profile?.phone || "");
   const [intervalsId, setIntervalsId] = useState(profile?.intervalsAthleteId || "");
+  const [intervalsApiKey, setIntervalsApiKey] = useState(profile?.intervalsApiKey || "");
   const [unit, setUnit] = useState<PreferredUnit>(profile?.preferredUnit || "kg");
   const [autoPlay, setAutoPlay] = useState(profile?.autoPlayVideos ?? true);
   const [saving, setSaving] = useState(false);
@@ -31,6 +32,7 @@ export default function ClientProfilePage() {
       await updateDoc(doc(getFirebaseDb(), "users", profile.uid), {
         phone: phone.trim() || null,
         intervalsAthleteId: intervalsId.trim() || null,
+        intervalsApiKey: intervalsApiKey.trim() || null,
         preferredUnit: unit,
         autoPlayVideos: autoPlay,
         updatedAt: new Date().toISOString(),
@@ -104,19 +106,34 @@ export default function ClientProfilePage() {
             />
           </div>
 
-          <div data-tour="intervals-id-input" className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              ID de Intervals.icu (opcional · Running)
-            </label>
-            <input
-              value={intervalsId}
-              onChange={(e) => setIntervalsId(e.target.value)}
-              placeholder="Ej. i12345"
-              className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Encuéntralo en intervals.icu → Settings para sincronizar tus
-              corridas en Progreso.
+          <div data-tour="intervals-id-input" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                ID de Intervals.icu (opcional)
+              </label>
+              <input
+                value={intervalsId}
+                onChange={(e) => setIntervalsId(e.target.value)}
+                placeholder="Ej. i12345"
+                className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                API Key personal de Intervals.icu
+              </label>
+              <input
+                type="password"
+                value={intervalsApiKey}
+                onChange={(e) => setIntervalsApiKey(e.target.value)}
+                placeholder="Tu clave de intervals.icu → Settings"
+                className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
+              />
+            </div>
+            <p className="sm:col-span-2 text-[11px] text-muted-foreground">
+              En intervals.icu → Settings → Developer Settings copia tu API Key
+              (y opcionalmente tu ID) para importar tus corridas sin depender de
+              tu coach.
             </p>
           </div>
 
