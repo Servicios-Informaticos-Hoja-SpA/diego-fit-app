@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -10,21 +9,17 @@ import { TutorialCenterCard } from "@/components/tour/TutorialCenterCard";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/ToastProvider";
+import {
+  buildBaseSlugCandidate,
+  sanitizeLoginSlugInput,
+} from "@/lib/branding/slug";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
-
-function sanitizeSlugInput(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-/, "");
-}
 
 export default function CoachProfilePage() {
   const { profile, refreshProfile, getIdToken } = useAuth();
   const { palette, setAccentHex, setBrandIdentity, resetBrandTheme } = useTheme();
+  const toast = useToast();
 
   const [brandName, setBrandName] = useState(
     profile?.branding?.brandName || "Diego Fit"
@@ -44,8 +39,6 @@ export default function CoachProfilePage() {
     profile?.branding?.instagramHandle || ""
   );
   const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const activeIdentifier =
@@ -60,9 +53,10 @@ export default function CoachProfilePage() {
     try {
       await navigator.clipboard.writeText(fullUrl);
       setCopiedLink(true);
+      toast.success("Enlace del portal copiado.", fullUrl);
       window.setTimeout(() => setCopiedLink(false), 2500);
     } catch {
-      // Fallback
+      toast.error("No se pudo copiar el enlace.");
     }
   }
 
@@ -70,12 +64,10 @@ export default function CoachProfilePage() {
     e.preventDefault();
     if (!profile) return;
     setSaving(true);
-    setSavedNotice(false);
-    setSaveError(null);
     try {
       const token = await getIdToken();
       if (!token) {
-        setSaveError("Sesión expirada. Volvé a iniciar sesión.");
+        toast.error("Sesión expirada. Volvé a iniciar sesión.");
         return;
       }
 
@@ -98,7 +90,7 @@ export default function CoachProfilePage() {
 
       const payload = await res.json();
       if (!res.ok) {
-        setSaveError(payload.error || "No se pudieron guardar los cambios.");
+        toast.error(payload.error || "No se pudieron guardar los cambios.");
         return;
       }
 
@@ -107,9 +99,9 @@ export default function CoachProfilePage() {
       }
       setBrandIdentity(payload.branding);
       await refreshProfile();
-      setSavedNotice(true);
+      toast.success("Cambios de perfil y submarca guardados.");
     } catch {
-      setSaveError("Error de conexión al guardar el perfil.");
+      toast.error("Error de conexión al guardar el perfil.");
     } finally {
       setSaving(false);
     }
@@ -138,8 +130,8 @@ export default function CoachProfilePage() {
           </p>
         </div>
 
-        {/* Shareable Coach-Branded Login Link */}
-        {profile && (
+        {/* Shareable Coach-Branded Login Link (only for subleased coaches, not Master) */}
+        {profile?.role === "coach" && (
           <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -174,14 +166,15 @@ export default function CoachProfilePage() {
                     </>
                   )}
                 </Button>
-                <Link
+                <a
                   href={customLoginPath}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   Ver
-                </Link>
+                </a>
               </div>
             </div>
           </div>
@@ -207,7 +200,11 @@ export default function CoachProfilePage() {
             </Button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              profile?.role === "coach" ? "sm:grid-cols-2" : ""
+            }`}
+          >
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Nombre de marca
@@ -219,26 +216,34 @@ export default function CoachProfilePage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Usuario para enlace corto
-              </label>
-              <div className="flex items-center rounded-xl border border-input bg-secondary/50 overflow-hidden focus-within:ring-2 focus-within:ring-ring">
-                <span className="px-2.5 text-xs font-mono text-muted-foreground border-r border-border select-none">
-                  /login/
-                </span>
-                <input
-                  value={loginSlug}
-                  onChange={(e) => setLoginSlug(sanitizeSlugInput(e.target.value))}
-                  placeholder="ej. diego"
-                  maxLength={32}
-                  className="w-full bg-transparent px-2.5 py-2 text-sm font-mono focus:outline-none"
-                />
+            {profile?.role === "coach" && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Usuario para enlace corto
+                </label>
+                <div className="flex items-center rounded-xl border border-input bg-secondary/50 overflow-hidden focus-within:ring-2 focus-within:ring-ring">
+                  <span className="px-2.5 text-xs font-mono text-muted-foreground border-r border-border select-none">
+                    /login/
+                  </span>
+                  <input
+                    value={loginSlug}
+                    onChange={(e) =>
+                      setLoginSlug(sanitizeLoginSlugInput(e.target.value))
+                    }
+                    placeholder={buildBaseSlugCandidate(
+                      brandName,
+                      profile?.firstName,
+                      profile?.lastName
+                    )}
+                    maxLength={32}
+                    className="w-full bg-transparent px-2.5 py-2 text-sm font-mono focus:outline-none"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Enlace corto único (mín. 3 caracteres). Si lo dejás vacío se genera uno automáticamente sin choques.
+                </p>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Solo minúsculas, números y guiones (mín. 3 caracteres).
-              </p>
-            </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -336,20 +341,7 @@ export default function CoachProfilePage() {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-2">
-            <span
-              className={
-                saveError
-                  ? "text-xs text-destructive"
-                  : "text-xs text-brand-accent"
-              }
-            >
-              {saveError
-                ? saveError
-                : savedNotice
-                ? "Cambios guardados correctamente."
-                : ""}
-            </span>
+          <div className="flex items-center justify-end gap-3 pt-2">
             <Button
               type="submit"
               disabled={saving}
