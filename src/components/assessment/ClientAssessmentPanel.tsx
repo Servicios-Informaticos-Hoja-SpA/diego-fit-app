@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Download,
+  FileText,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +19,12 @@ import {
   FormSection,
 } from "@/components/ui/FormDrawer";
 import { ListCardSkeleton } from "@/components/ui/Skeletons";
+import { useToast } from "@/components/ui/ToastProvider";
 import { getSantiagoTodayIso } from "@/lib/date/santiago";
+import {
+  downloadAssessmentsCsv,
+  openPrintableAssessmentReport,
+} from "@/lib/export/reports";
 import {
   BENCHMARK_CATEGORY_LABELS,
   BENCHMARK_UNIT_LABELS,
@@ -75,6 +88,7 @@ export function ClientAssessmentPanel({
   // Form state (all optional except label & date)
   const [date, setDate] = useState(() => getSantiagoTodayIso());
   const [label, setLabel] = useState("Evaluación Inicial");
+  const [repeatBase, setRepeatBase] = useState<ClientAssessmentDoc | null>(null);
 
   // Anthropometry
   const [weightKg, setWeightKg] = useState("");
@@ -98,6 +112,9 @@ export function ClientAssessmentPanel({
   // Observations
   const [generalNotes, setGeneralNotes] = useState("");
 
+  const toast = useToast();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingAssessment, setDeletingAssessment] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -132,12 +149,9 @@ export function ClientAssessmentPanel({
   }, [clientId, getIdToken, reloadTick, selectedId]);
 
   function openNewDrawer() {
+    setRepeatBase(null);
     setDate(getSantiagoTodayIso());
-    setLabel(
-      assessments.length === 0
-        ? "Evaluación Inicial"
-        : `Re-evaluación #${assessments.length + 1}`
-    );
+    setLabel(assessments.length === 0 ? "Evaluación Inicial" : "");
     setWeightKg("");
     setHeightCm("");
     setBodyFatPct("");
@@ -157,8 +171,9 @@ export function ClientAssessmentPanel({
   }
 
   function openRepeatAssessment(base: ClientAssessmentDoc) {
+    setRepeatBase(base);
     setDate(getSantiagoTodayIso());
-    setLabel(`Re-evaluación #${assessments.length + 1}`);
+    setLabel(`${base.label} · Control`);
     setWeightKg("");
     setHeightCm(
       base.anthropometry.heightCm ? String(base.anthropometry.heightCm) : ""
@@ -285,18 +300,33 @@ export function ClientAssessmentPanel({
     }
   }
 
-  async function handleDeleteAssessment(id: string) {
+  function handleDeleteAssessment(id: string) {
     if (isReadOnly) return;
-    if (!window.confirm("¿Eliminar esta evaluación?")) return;
-    const token = await getIdToken();
-    if (!token) return;
-    const res = await fetch(
-      `/api/coach/clients/${clientId}/assessments?id=${encodeURIComponent(id)}`,
-      { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }
-    );
-    if (res.ok) {
-      setSelectedId("");
-      triggerReload();
+    setConfirmDeleteId(id);
+  }
+
+  async function confirmDeleteAssessment() {
+    if (isReadOnly || !confirmDeleteId) return;
+    setDeletingAssessment(true);
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const res = await fetch(
+        `/api/coach/clients/${clientId}/assessments?id=${encodeURIComponent(
+          confirmDeleteId
+        )}`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.ok) {
+        setSelectedId("");
+        setConfirmDeleteId(null);
+        toast.info("Evaluación eliminada.");
+        triggerReload();
+      } else {
+        toast.error("No se pudo eliminar la evaluación.");
+      }
+    } finally {
+      setDeletingAssessment(false);
     }
   }
 
@@ -407,16 +437,42 @@ export function ClientAssessmentPanel({
               ))}
             </select>
           )}
+          {assessments.length > 0 && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => downloadAssessmentsCsv(clientName, assessments)}
+                className="rounded-full text-xs h-9 px-3 gap-1.5"
+                title="Exportar historial y evolución en Excel (.csv)"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Excel
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  openPrintableAssessmentReport(clientName, assessments)
+                }
+                className="rounded-full text-xs h-9 px-3 gap-1.5"
+                title="Exportar informe y evolución en PDF"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                PDF
+              </Button>
+            </>
+          )}
           {!isReadOnly && activeAssessment && (
             <Button
               size="sm"
               variant="outline"
               onClick={() => openRepeatAssessment(activeAssessment)}
               className="rounded-full text-xs font-semibold h-9 px-3.5 gap-1.5"
-              title="Crear una nueva evaluación pre-cargada con las mismas pruebas para medir el progreso"
+              title="Re-evaluar esta misma evaluación completa mostrando las marcas anteriores"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Repetir pruebas
+              Re-evaluar
             </Button>
           )}
           {!isReadOnly && (
@@ -768,7 +824,11 @@ export function ClientAssessmentPanel({
                 required
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Ej. Evaluación Inicial"
+                placeholder={
+                  assessments.length === 0
+                    ? "Evaluación Inicial"
+                    : "Ej. Evaluación Fuerza / Media Maratón"
+                }
                 className={FIELD_INPUT_CLASS}
               />
             </div>
@@ -798,7 +858,11 @@ export function ClientAssessmentPanel({
                   min={0}
                   value={weightKg}
                   onChange={(e) => setWeightKg(e.target.value)}
-                  placeholder="75.5"
+                  placeholder={
+                    repeatBase?.anthropometry.weightKg != null
+                      ? `Ant: ${repeatBase.anthropometry.weightKg}`
+                      : "75.5"
+                  }
                   className={`${FIELD_INPUT_CLASS} tabular-metrics`}
                 />
               </div>
@@ -823,7 +887,11 @@ export function ClientAssessmentPanel({
                   max={60}
                   value={bodyFatPct}
                   onChange={(e) => setBodyFatPct(e.target.value)}
-                  placeholder="14.5"
+                  placeholder={
+                    repeatBase?.anthropometry.bodyFatPct != null
+                      ? `Ant: ${repeatBase.anthropometry.bodyFatPct}`
+                      : "14.5"
+                  }
                   className={`${FIELD_INPUT_CLASS} tabular-metrics`}
                 />
               </div>
@@ -836,7 +904,11 @@ export function ClientAssessmentPanel({
                   max={80}
                   value={muscleMassPct}
                   onChange={(e) => setMuscleMassPct(e.target.value)}
-                  placeholder="44.0"
+                  placeholder={
+                    repeatBase?.anthropometry.muscleMassPct != null
+                      ? `Ant: ${repeatBase.anthropometry.muscleMassPct}`
+                      : "44.0"
+                  }
                   className={`${FIELD_INPUT_CLASS} tabular-metrics`}
                 />
               </div>
@@ -923,11 +995,15 @@ export function ClientAssessmentPanel({
                           )
                         )
                       }
-                      placeholder={
-                        bm.unit !== "libre"
+                      placeholder={(() => {
+                        const prevVal = repeatBase?.benchmarks.find(
+                          (rb) => rb.name.toLowerCase() === bm.name.toLowerCase()
+                        )?.value;
+                        if (prevVal) return `Ant: ${prevVal}`;
+                        return bm.unit !== "libre"
                           ? `Resultado (${BENCHMARK_UNIT_LABELS[bm.unit]})`
-                          : "Resultado"
-                      }
+                          : "Resultado";
+                      })()}
                       className={`${FIELD_INPUT_CLASS} sm:col-span-3 py-2 text-xs tabular-metrics`}
                     />
                     <input
@@ -991,6 +1067,61 @@ export function ClientAssessmentPanel({
           )}
         </form>
       </FormDrawer>
+
+      {confirmDeleteId && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+          onClick={() => !deletingAssessment && setConfirmDeleteId(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-widest text-destructive">
+                  Confirmar eliminación
+                </div>
+                <h3 className="font-display text-xl font-extrabold uppercase tracking-tight mt-0.5">
+                  ELIMINAR EVALUACIÓN
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={deletingAssessment}
+                onClick={() => setConfirmDeleteId(null)}
+                aria-label="Cerrar"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              ¿Seguro que querés eliminar esta evaluación? Esta acción no se puede deshacer.
+            </p>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deletingAssessment}
+                onClick={() => setConfirmDeleteId(null)}
+                className="rounded-full h-10 text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deletingAssessment}
+                onClick={() => void confirmDeleteAssessment()}
+                className="rounded-full h-10 text-xs font-bold uppercase tracking-wider"
+              >
+                {deletingAssessment ? "Eliminando..." : "Eliminar"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

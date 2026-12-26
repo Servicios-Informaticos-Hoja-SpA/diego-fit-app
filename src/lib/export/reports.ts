@@ -1,3 +1,4 @@
+import type { ClientAssessmentDoc } from "@/types/assessment";
 import type { ScheduledSessionDoc } from "@/types/routine";
 import type { UserDoc } from "@/types/user";
 import type { WorkoutLogDoc } from "@/types/workout";
@@ -304,4 +305,152 @@ export function buildWeeklyWhatsAppSummary(
     lines.push("");
   }
   return lines.join("\n").trim();
+}
+
+
+export function downloadAssessmentsCsv(
+  clientName: string,
+  assessments: ClientAssessmentDoc[]
+) {
+  const sorted = [...assessments].sort((a, b) => a.date.localeCompare(b.date));
+  const headers = [
+    "Fecha",
+    "Evaluación",
+    "Peso (kg)",
+    "Estatura (cm)",
+    "% Grasa",
+    "% Músculo",
+    "Cintura (cm)",
+    "Cadera (cm)",
+    "Muslo (cm)",
+    "Gemelo (cm)",
+    "Pecho (cm)",
+    "Brazo (cm)",
+    "Prueba específica",
+    "Resultado",
+    "Nota prueba",
+    "Observaciones generales",
+  ];
+  const rows: string[][] = [headers];
+
+  for (const a of sorted) {
+    const ant = a.anthropometry ?? {};
+    const baseCols = [
+      a.date,
+      a.label,
+      ant.weightKg != null ? String(ant.weightKg) : "",
+      ant.heightCm != null ? String(ant.heightCm) : "",
+      ant.bodyFatPct != null ? String(ant.bodyFatPct) : "",
+      ant.muscleMassPct != null ? String(ant.muscleMassPct) : "",
+      ant.waistCm != null ? String(ant.waistCm) : "",
+      ant.hipCm != null ? String(ant.hipCm) : "",
+      ant.thighCm != null ? String(ant.thighCm) : "",
+      ant.calfCm != null ? String(ant.calfCm) : "",
+      ant.chestCm != null ? String(ant.chestCm) : "",
+      ant.armCm != null ? String(ant.armCm) : "",
+    ];
+    if ((a.benchmarks ?? []).length === 0) {
+      rows.push([...baseCols, "", "", "", a.generalNotes ?? ""]);
+    } else {
+      for (const bm of a.benchmarks) {
+        rows.push([
+          ...baseCols,
+          bm.name,
+          bm.value,
+          bm.notes ?? "",
+          a.generalNotes ?? "",
+        ]);
+      }
+    }
+  }
+
+  const csvBody =
+    "\uFEFF" + rows.map((r) => r.map(escapeCsvCell).join(",")).join("\r\n");
+  const blob = new Blob([csvBody], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `evaluaciones_${clientName}.csv`
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function openPrintableAssessmentReport(
+  clientName: string,
+  assessments: ClientAssessmentDoc[]
+) {
+  const win = window.open("", "_blank", "width=960,height=720");
+  if (!win) return;
+
+  const sorted = [...assessments].sort((a, b) => a.date.localeCompare(b.date));
+  const testNames = Array.from(
+    new Set(sorted.flatMap((a) => (a.benchmarks ?? []).map((b) => b.name)))
+  );
+
+  const anthropoRows = sorted
+    .map((a) => {
+      const ant = a.anthropometry ?? {};
+      return `<tr>
+        <td style="padding:6px;border-bottom:1px solid #e4e4e7;"><strong>${escapeHtml(a.date)}</strong><br/><span style="font-size:11px;color:#52525b;">${escapeHtml(a.label)}</span></td>
+        <td style="padding:6px;border-bottom:1px solid #e4e4e7;">${ant.weightKg != null ? `${ant.weightKg} kg` : "—"}</td>
+        <td style="padding:6px;border-bottom:1px solid #e4e4e7;">${ant.heightCm != null ? `${ant.heightCm} cm` : "—"}</td>
+        <td style="padding:6px;border-bottom:1px solid #e4e4e7;">${ant.bodyFatPct != null ? `${ant.bodyFatPct}%` : "—"}</td>
+        <td style="padding:6px;border-bottom:1px solid #e4e4e7;">${ant.muscleMassPct != null ? `${ant.muscleMassPct}%` : "—"}</td>
+      </tr>`;
+    })
+    .join("");
+
+  const testHeaders = sorted
+    .map((a) => `<th style="text-align:left;padding:6px;border-bottom:2px solid #18181b;font-size:11px;">${escapeHtml(a.date)}<br/><span style="font-weight:400;color:#52525b;">${escapeHtml(a.label)}</span></th>`)
+    .join("");
+
+  const testRows = testNames
+    .map((name) => {
+      const cells = sorted
+        .map((a) => {
+          const found = a.benchmarks.find(
+            (b) => b.name.toLowerCase() === name.toLowerCase()
+          );
+          return `<td style="padding:6px;border-bottom:1px solid #e4e4e7;">${found ? escapeHtml(found.value) : "—"}</td>`;
+        })
+        .join("");
+      return `<tr><td style="padding:6px;border-bottom:1px solid #e4e4e7;font-weight:600;">${escapeHtml(name)}</td>${cells}</tr>`;
+    })
+    .join("");
+
+  win.document.write(`<!doctype html>
+  <html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Evaluaciones · ${escapeHtml(clientName)}</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; color: #18181b; padding: 28px; }
+      h1 { font-size: 22px; margin: 0; text-transform: uppercase; }
+      h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 24px; border-bottom: 2px solid #18181b; padding-bottom: 4px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+      th { text-align: left; padding: 6px; border-bottom: 2px solid #18181b; font-size: 11px; text-transform: uppercase; color: #52525b; }
+    </style>
+  </head>
+  <body>
+    <div style="font-size:11px;text-transform:uppercase;color:#52525b;">Resultados y evolución de evaluaciones</div>
+    <h1>${escapeHtml(clientName)}</h1>
+    <h2>Antropometría y composición</h2>
+    <table>
+      <thead><tr><th>Fecha / Evaluación</th><th>Peso</th><th>Estatura</th><th>% Grasa</th><th>% Músculo</th></tr></thead>
+      <tbody>${anthropoRows}</tbody>
+    </table>
+    ${
+      testNames.length > 0
+        ? `<h2>Evolución de pruebas específicas</h2>
+           <table><thead><tr><th>Prueba</th>${testHeaders}</tr></thead><tbody>${testRows}</tbody></table>`
+        : ""
+    }
+    <script>window.onload = () => window.print();</script>
+  </body>
+  </html>`);
+  win.document.close();
 }
