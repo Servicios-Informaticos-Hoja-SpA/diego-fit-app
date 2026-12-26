@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Activity, Plus, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,18 +27,11 @@ interface RunningTrackerPanelProps {
 
 export function RunningTrackerPanel({
   clientId,
-  initialIntervalsAthleteId = null,
-  hasPersonalIntervalsKey = false,
-  canEditIntervalsId = false,
 }: RunningTrackerPanelProps) {
   const { getIdToken } = useAuth();
   const toast = useToast();
   const [runs, setRuns] = useState<RunningLogDoc[]>([]);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-
-  const [athleteId, setAthleteId] = useState(initialIntervalsAthleteId ?? "");
-  const [savingId, setSavingId] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   // Manual run drawer
@@ -93,66 +86,6 @@ export function RunningTrackerPanel({
       cancelled = true;
     };
   }, [clientId, getIdToken, reloadTick]);
-
-  async function handleSaveAthleteId() {
-    setSavingId(true);
-    try {
-      const token = await getIdToken();
-      if (!token) return;
-      const res = await fetch("/api/intervals/sync", {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          clientId,
-          intervalsAthleteId: athleteId.trim() || null,
-        }),
-      });
-      if (res.ok) {
-        toast.success("ID de Intervals.icu guardado.");
-      } else {
-        const data = await res.json();
-        toast.error(data.error || "No se pudo guardar el ID.");
-      }
-    } finally {
-      setSavingId(false);
-    }
-  }
-
-  async function handleSyncIntervals() {
-    setSyncing(true);
-    try {
-      const token = await getIdToken();
-      if (!token) return;
-      const res = await fetch("/api/intervals/sync", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          clientId,
-          athleteId: athleteId.trim() || undefined,
-          daysBack: 45,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Error al sincronizar con Intervals.icu.");
-        return;
-      }
-      toast.success(
-        `Sincronización lista: ${data.synced ?? 0} corrida(s) importada(s) desde Intervals.icu.`
-      );
-      await loadRuns();
-    } catch {
-      toast.error("Error de conexión al sincronizar.");
-    } finally {
-      setSyncing(false);
-    }
-  }
 
   async function handleSaveManualRun(e: React.FormEvent) {
     e.preventDefault();
@@ -253,43 +186,6 @@ export function RunningTrackerPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {canEditIntervalsId && (
-            <div className="flex items-center gap-1.5">
-              <input
-                value={athleteId}
-                onChange={(e) => setAthleteId(e.target.value)}
-                placeholder="Intervals ID (ej. i12345)"
-                className="rounded-xl border border-input bg-secondary px-3 py-1.5 text-xs w-40"
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={savingId}
-                onClick={handleSaveAthleteId}
-                className="h-8 text-xs"
-              >
-                {savingId ? "..." : "Guardar ID"}
-              </Button>
-            </div>
-          )}
-
-          {(athleteId || hasPersonalIntervalsKey || canEditIntervalsId) && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={syncing || (!athleteId.trim() && !hasPersonalIntervalsKey)}
-              onClick={handleSyncIntervals}
-              className="rounded-full h-8 text-xs gap-1.5"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
-              />
-              {syncing ? "Sincronizando..." : "Sincronizar Intervals"}
-            </Button>
-          )}
-
           <Button
             type="button"
             size="sm"
@@ -308,8 +204,8 @@ export function RunningTrackerPanel({
         </div>
       ) : runs.length === 0 ? (
         <div className="p-6 text-center text-xs text-muted-foreground">
-          Sin corridas registradas. Registrá una manualmente o conectá{" "}
-          <strong>Intervals.icu</strong> para importar desde Garmin/Strava/reloj.
+          Sin corridas registradas. Registrá una manualmente o importá un
+          archivo <strong>.GPX</strong> de tu reloj o app.
         </div>
       ) : (
         <div className="divide-y divide-border">

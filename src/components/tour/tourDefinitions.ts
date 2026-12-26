@@ -98,25 +98,17 @@ export const TOUR_DEFINITIONS: TourDefinition[] = [
   },
   {
     id: "running_client",
-    title: "Cómo conectar Running e Intervals.icu",
-    subtitle: "Paso a paso para sincronizar tu reloj o registrar corridas manuales.",
+    title: "Cómo registrar tus corridas",
+    subtitle: "Paso a paso para cargar km, ritmo o importar archivos .GPX.",
     roles: ["client", "coach", "master"],
     steps: [
       {
         id: "rc-1",
-        route: "/perfil",
-        target: "intervals-id-input",
-        title: "1. Pega tu ID de Intervals.icu",
-        description:
-          "Entra a intervals.icu (gratis), conecta tu Garmin/Strava/reloj, copia tu Athlete ID (ej. i12345) en este campo y guarda.",
-      },
-      {
-        id: "rc-2",
         route: "/progreso",
         target: "running-panel",
-        title: "2. Sincroniza o registra manual",
+        title: "Panel de Running",
         description:
-          "En este panel pulsa «Sincronizar Intervals» para importar tus corridas, o usa «+ Registrar corrida» si saliste sin reloj.",
+          "Pulsa «+ Registrar corrida» para ingresar distancia, tiempo y frecuencia cardíaca, o importa tu archivo .GPX desde Garmin/Strava.",
       },
     ],
   },

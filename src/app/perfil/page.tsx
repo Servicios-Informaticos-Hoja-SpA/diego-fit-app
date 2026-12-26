@@ -16,7 +16,6 @@ export default function ClientProfilePage() {
   const router = useRouter();
 
   const [phone, setPhone] = useState(profile?.phone || "");
-  const [intervalsId, setIntervalsId] = useState(profile?.intervalsAthleteId || "");
   const [unit, setUnit] = useState<PreferredUnit>(profile?.preferredUnit || "kg");
   const [autoPlay, setAutoPlay] = useState(profile?.autoPlayVideos ?? true);
   const [saving, setSaving] = useState(false);
@@ -30,7 +29,6 @@ export default function ClientProfilePage() {
     try {
       await updateDoc(doc(getFirebaseDb(), "users", profile.uid), {
         phone: phone.trim() || null,
-        intervalsAthleteId: intervalsId.trim() || null,
         preferredUnit: unit,
         autoPlayVideos: autoPlay,
         updatedAt: new Date().toISOString(),
@@ -58,14 +56,9 @@ export default function ClientProfilePage() {
   return (
     <AppShell allowedRoles={["client"]}>
       <div className="max-w-2xl mx-auto space-y-6">
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            Cuenta personal
-          </div>
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-            MI PERFIL
-          </h1>
-        </div>
+        <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+          MI PERFIL
+        </h1>
 
         <ProfilePhotoCard />
         <TutorialCenterCard />
@@ -102,23 +95,6 @@ export default function ClientProfilePage() {
               onChange={(e) => setPhone(e.target.value)}
               className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
             />
-          </div>
-
-          <div data-tour="intervals-id-input" className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              ID de Intervals.icu (opcional · Running)
-            </label>
-            <input
-              value={intervalsId}
-              onChange={(e) => setIntervalsId(e.target.value)}
-              placeholder="Ej. i12345"
-              className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Solo si tu entrenador sincroniza tus corridas con Intervals.icu. Si
-              no, puedes registrar tus corridas o subir tu archivo .GPX directo
-              en Progreso.
-            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
