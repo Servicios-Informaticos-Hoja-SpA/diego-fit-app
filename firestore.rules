@@ -18,15 +18,17 @@ rules_version = '2';
 //   - firstName: string (required, 1..80)
 //   - lastName: string (required, 1..80)
 //   - phone: string | null (optional, <= 30)
-//   - photoUrl: string | null (optional, URL <= 1000)
+//   - photoUrl: string | null (optional, http(s) URL <= 1000 or base64 image data URL <= 150000)
 //   - mustChangePassword: bool (required)
 //   - onboardingCompleted: bool (required)
 //   - tourCompleted: bool (required)
 //   - preferredUnit: 'kg' | 'lb' (required)
 //   - preferredTheme: 'dark' | 'light' (required)
 //   - autoPlayVideos: bool (optional)
-//   - branding: map (optional, coach/master white-label branding)
-//   - subscription: map (optional, immutable via client SDK)
+//   - intervalsAthleteId: string | null (optional, <= 64)
+//   - intervalsApiKey: string | null (optional, <= 128; immutable by coach via client SDK)
+//   - branding: map (optional, coach/master white-label branding; branding.loginSlug immutable via client SDK)
+//   - subscription: map (optional, immutable via client SDK; includes planTier & maxActiveClients)
 //   - clientProfile: map (optional; clientProfile.goal is read-only for clients)
 //   - paymentReminder: map (optional, immutable for clients)
 //   - createdAt: timestamp | ISO string (required, immutable)
@@ -67,7 +69,7 @@ rules_version = '2';
 // Collection: scheduledSessions/{sessionId}
 //   - Assigned sessions per calendar date; clients may only update status, activeLock, updatedAt.
 //   - Fields: id?, coachId (immutable), clientId (immutable), date (YYYY-MM-DD), weekStartDate (YYYY-MM-DD),
-//             order (0..100), type ('training'|'tactical'|'rest'), title (1..160), estimatedMinutes?,
+//             order (0..100), type ('training'|'tactical'|'running'|'rest'), title (1..160), estimatedMinutes?,
 //             focusTags?, coverImageUrl?, coachNotes?, sourceTemplateId?, phases (<= 10),
 //             status ('scheduled'|'in_progress'|'completed'|'missed'), activeLock?, createdAt (immutable), updatedAt
 //
@@ -179,6 +181,20 @@ service cloud.firestore {
         || isValidUrl(data[field], maxLen);
     }
 
+    function isValidImageDataUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidNullablePhotoUrl(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] == ''
+        || isValidUrl(data[field], 1000)
+        || isValidImageDataUrl(data[field], 150000);
+    }
+
     function isValidEmail(email) {
       return email is string
         && email.size() <= 254
@@ -223,9 +239,10 @@ service cloud.firestore {
     function isValidBrandingMap(branding) {
       return branding is map
         && hasOnlyAllowedFields(branding, [
-          'brandName', 'logoUrl', 'accentHex', 'bio', 'instagramHandle', 'whatsappNumber'
+          'brandName', 'loginSlug', 'logoUrl', 'accentHex', 'bio', 'instagramHandle', 'whatsappNumber'
         ])
         && isNonEmptyString(branding.brandName, 60)
+        && isValidNullableString(branding, 'loginSlug', 64)
         && isValidNullableUrl(branding, 'logoUrl', 1000)
         && branding.accentHex is string
         && branding.accentHex.matches('^#[0-9a-fA-F]{6}$')
@@ -263,9 +280,12 @@ service cloud.firestore {
     function isValidSubscriptionMap(sub) {
       return sub is map
         && hasOnlyAllowedFields(sub, [
-          'period', 'amount', 'currency', 'nextDueDate', 'notes'
+          'period', 'planTier', 'maxActiveClients', 'amount', 'currency', 'nextDueDate', 'notes'
         ])
         && sub.period in ['mensual', 'semestral', 'anual']
+        && (!('planTier' in sub) || sub.planTier == null
+            || sub.planTier in ['inicial', 'pro', 'club', 'ilimitado'])
+        && isValidNullableNumberRange(sub, 'maxActiveClients', 1, 10000)
         && isValidNullableNumberRange(sub, 'amount', 0, 100000000)
         && isValidNullableString(sub, 'currency', 8)
         && isValidNullableYmd(sub, 'nextDueDate')
@@ -277,6 +297,7 @@ service cloud.firestore {
           'uid', 'role', 'coachId', 'active', 'email', 'firstName', 'lastName',
           'phone', 'photoUrl', 'mustChangePassword', 'onboardingCompleted',
           'tourCompleted', 'preferredUnit', 'preferredTheme', 'autoPlayVideos',
+          'intervalsAthleteId', 'intervalsApiKey',
           'branding', 'subscription', 'clientProfile', 'paymentReminder',
           'createdAt', 'updatedAt'
         ])
@@ -293,13 +314,15 @@ service cloud.firestore {
         && isNonEmptyString(data.firstName, 80)
         && isNonEmptyString(data.lastName, 80)
         && isValidNullableString(data, 'phone', 30)
-        && isValidNullableUrl(data, 'photoUrl', 1000)
+        && isValidNullablePhotoUrl(data, 'photoUrl')
         && data.mustChangePassword is bool
         && data.onboardingCompleted is bool
         && data.tourCompleted is bool
         && data.preferredUnit in ['kg', 'lb']
         && data.preferredTheme in ['dark', 'light']
         && (!('autoPlayVideos' in data) || data.autoPlayVideos is bool)
+        && isValidNullableString(data, 'intervalsAthleteId', 64)
+        && isValidNullableString(data, 'intervalsApiKey', 128)
         && (!('branding' in data) || data.branding == null || isValidBrandingMap(data.branding))
         && (!('subscription' in data) || data.subscription == null || isValidSubscriptionMap(data.subscription))
         && (!('clientProfile' in data) || data.clientProfile == null || isValidClientProfileMap(data.clientProfile))
@@ -320,6 +343,20 @@ service cloud.firestore {
         ? request.resource.data.clientProfile.goal
         : null;
       return oldGoal == newGoal;
+    }
+
+    function isBrandingLoginSlugUnchanged() {
+      let oldSlug = ('branding' in resource.data
+          && resource.data.branding is map
+          && 'loginSlug' in resource.data.branding)
+        ? resource.data.branding.loginSlug
+        : null;
+      let newSlug = ('branding' in request.resource.data
+          && request.resource.data.branding is map
+          && 'loginSlug' in request.resource.data.branding)
+        ? request.resource.data.branding.loginSlug
+        : null;
+      return oldSlug == newSlug;
     }
 
     function isValidPrivateCoachNote(data) {
@@ -495,7 +532,7 @@ service cloud.firestore {
         && isValidYmd(data.date)
         && isValidYmd(data.weekStartDate)
         && data.order is number && data.order >= 0 && data.order <= 100
-        && data.type in ['training', 'tactical', 'rest']
+        && data.type in ['training', 'tactical', 'running', 'rest']
         && isNonEmptyString(data.title, 160)
         && isValidNullableNumberRange(data, 'estimatedMinutes', 0, 600)
         && isValidOptionalList(data, 'focusTags', 20)
@@ -592,6 +629,7 @@ service cloud.firestore {
               'uid', 'role', 'coachId', 'active', 'email',
               'subscription', 'paymentReminder', 'createdAt'
             ])
+            && isBrandingLoginSlugUnchanged()
             && (
               resource.data.role != 'client'
               || (
@@ -606,7 +644,7 @@ service cloud.firestore {
             && resource.data.coachId == request.auth.uid
             && areImmutableFieldsUnchanged([
               'uid', 'role', 'coachId', 'active', 'email',
-              'subscription', 'branding', 'createdAt'
+              'subscription', 'branding', 'intervalsApiKey', 'createdAt'
             ])
           )
         );

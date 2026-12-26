@@ -48,14 +48,19 @@ export function ProfilePhotoCard() {
     setBusy(true);
     setError(null);
     try {
-      const dataUrl = await resizeImageToDataUrl(file, 256);
+      const dataUrl = await resizeImageToDataUrl(file, 192);
       await updateDoc(doc(getFirebaseDb(), "users", profile.uid), {
         photoUrl: dataUrl,
         updatedAt: new Date().toISOString(),
       });
       await refreshProfile();
-    } catch {
-      setError("No se pudo procesar la foto.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setError(
+        msg.includes("permission") || msg.includes("insufficient")
+          ? "Falta actualizar las reglas de Firestore para guardar fotos."
+          : "No se pudo procesar la foto."
+      );
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
