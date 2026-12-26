@@ -9,7 +9,9 @@ import {
   FIELD_LABEL_CLASS,
   FormDrawer,
 } from "@/components/ui/FormDrawer";
+import { useToast } from "@/components/ui/ToastProvider";
 import { getSantiagoTodayIso, getWeekStartMonday } from "@/lib/date/santiago";
+import { parseGpxFile } from "@/lib/running/gpx";
 import {
   formatDurationSec,
   formatPaceSecPerKm,
@@ -30,11 +32,10 @@ export function RunningTrackerPanel({
   canEditIntervalsId = false,
 }: RunningTrackerPanelProps) {
   const { getIdToken } = useAuth();
+  const toast = useToast();
   const [runs, setRuns] = useState<RunningLogDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const [athleteId, setAthleteId] = useState(initialIntervalsAthleteId ?? "");
   const [savingId, setSavingId] = useState(false);
@@ -54,54 +55,13 @@ export function RunningTrackerPanel({
   async function handleGpxFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const text = await file.text();
-      const doc = new DOMParser().parseFromString(text, "application/xml");
-      const pts = Array.from(doc.querySelectorAll("trkpt"));
-      if (pts.length < 2) return;
-
-      const toRad = (d: number) => (d * Math.PI) / 180;
-      let distM = 0;
-      let elevGain = 0;
-      let prevLat = Number(pts[0].getAttribute("lat"));
-      let prevLon = Number(pts[0].getAttribute("lon"));
-      let prevEle = Number(pts[0].querySelector("ele")?.textContent ?? NaN);
-      const firstTime = pts[0].querySelector("time")?.textContent;
-      const lastTime = pts[pts.length - 1].querySelector("time")?.textContent;
-
-      for (let i = 1; i < pts.length; i++) {
-        const lat = Number(pts[i].getAttribute("lat"));
-        const lon = Number(pts[i].getAttribute("lon"));
-        const dLat = toRad(lat - prevLat);
-        const dLon = toRad(lon - prevLon);
-        const a =
-          Math.sin(dLat / 2) ** 2 +
-          Math.cos(toRad(prevLat)) *
-            Math.cos(toRad(lat)) *
-            Math.sin(dLon / 2) ** 2;
-        distM += 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        prevLat = lat;
-        prevLon = lon;
-
-        const ele = Number(pts[i].querySelector("ele")?.textContent ?? NaN);
-        if (Number.isFinite(ele) && Number.isFinite(prevEle) && ele > prevEle) {
-          elevGain += ele - prevEle;
-        }
-        if (Number.isFinite(ele)) prevEle = ele;
-      }
-
-      if (distM > 50) setDistanceKm((distM / 1000).toFixed(2));
-      if (elevGain > 0) setElevationGainM(String(Math.round(elevGain)));
-      if (firstTime && lastTime) {
-        const sec = (new Date(lastTime).getTime() - new Date(firstTime).getTime()) / 1000;
-        if (sec > 30) setDurationMin((sec / 60).toFixed(1));
-        setRunDate(firstTime.slice(0, 10));
-      }
-      const nameNode = doc.querySelector("trk > name")?.textContent?.trim();
-      if (nameNode) setRunTitle(nameNode);
-    } catch {
-      // ignore invalid GPX
-    }
+    const parsed = await parseGpxFile(file);
+    if (!parsed) return;
+    if (parsed.distanceKm) setDistanceKm(parsed.distanceKm);
+    if (parsed.elevationGainM) setElevationGainM(parsed.elevationGainM);
+    if (parsed.durationMin) setDurationMin(parsed.durationMin);
+    if (parsed.date) setRunDate(parsed.date);
+    if (parsed.title) setRunTitle(parsed.title);
   }
 
   const loadRuns = useCallback(() => {
@@ -136,8 +96,6 @@ export function RunningTrackerPanel({
 
   async function handleSaveAthleteId() {
     setSavingId(true);
-    setError(null);
-    setNotice(null);
     try {
       const token = await getIdToken();
       if (!token) return;
@@ -153,10 +111,10 @@ export function RunningTrackerPanel({
         }),
       });
       if (res.ok) {
-        setNotice("ID de Intervals.icu guardado.");
+        toast.success("ID de Intervals.icu guardado.");
       } else {
         const data = await res.json();
-        setError(data.error || "No se pudo guardar el ID.");
+        toast.error(data.error || "No se pudo guardar el ID.");
       }
     } finally {
       setSavingId(false);
@@ -165,8 +123,6 @@ export function RunningTrackerPanel({
 
   async function handleSyncIntervals() {
     setSyncing(true);
-    setError(null);
-    setNotice(null);
     try {
       const token = await getIdToken();
       if (!token) return;
@@ -184,15 +140,15 @@ export function RunningTrackerPanel({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Error al sincronizar con Intervals.icu.");
+        toast.error(data.error || "Error al sincronizar con Intervals.icu.");
         return;
       }
-      setNotice(
+      toast.success(
         `Sincronización lista: ${data.synced ?? 0} corrida(s) importada(s) desde Intervals.icu.`
       );
       await loadRuns();
     } catch {
-      setError("Error de conexión al sincronizar.");
+      toast.error("Error de conexión al sincronizar.");
     } finally {
       setSyncing(false);
     }
@@ -206,7 +162,6 @@ export function RunningTrackerPanel({
       return;
     }
     setSavingRun(true);
-    setError(null);
     try {
       const token = await getIdToken();
       if (!token) return;
@@ -234,10 +189,11 @@ export function RunningTrackerPanel({
         setAvgHr("");
         setElevationGainM("");
         setRunNotes("");
+        toast.success("Corrida registrada.");
         await loadRuns();
       } else {
         const data = await res.json();
-        setError(data.error || "No se pudo guardar la corrida.");
+        toast.error(data.error || "No se pudo guardar la corrida.");
       }
     } finally {
       setSavingRun(false);
@@ -345,17 +301,6 @@ export function RunningTrackerPanel({
           </Button>
         </div>
       </div>
-
-      {notice && (
-        <div className="px-5 py-2.5 text-xs text-brand-accent border-b border-border bg-brand-accent/5">
-          {notice}
-        </div>
-      )}
-      {error && (
-        <div className="px-5 py-2.5 text-xs text-destructive border-b border-border bg-destructive/5">
-          {error}
-        </div>
-      )}
 
       {loading ? (
         <div className="p-6 text-center text-xs uppercase tracking-widest text-muted-foreground">

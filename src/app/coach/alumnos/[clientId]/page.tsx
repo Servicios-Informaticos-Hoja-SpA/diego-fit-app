@@ -16,7 +16,6 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import {
-  ArrowLeft,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -24,7 +23,10 @@ import {
   Download,
   Eye,
   FileText,
+  Layers,
+  Moon,
   Plus,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -35,9 +37,19 @@ import { SimpleLineChart } from "@/components/charts/SimpleLineChart";
 import { AppShell } from "@/components/layout/AppShell";
 import { BrandMediaPlaceholder } from "@/components/media/YouTubeFacade";
 import { SessionEditor } from "@/components/planner/SessionEditor";
+import {
+  TemplateSearchPicker,
+  type SearchableTemplateOption,
+} from "@/components/planner/TemplateSearchPicker";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
 import { useTheme } from "@/components/theme/ThemeProvider";
+import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
+import {
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from "@/components/ui/FormDrawer";
+import { useToast } from "@/components/ui/ToastProvider";
 import {
   addDaysIso,
   formatWeekRangeLabel,
@@ -58,7 +70,7 @@ import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import type { ExerciseDoc } from "@/types/exercise";
 import {
   BLOCK_FORMAT_LABELS,
-  PHASE_LABELS,
+  flattenSessionBlocks,
   type ScheduledSessionDoc,
   type SessionBlock,
   type SessionPhase,
@@ -150,6 +162,7 @@ function CoachClientPlannerContent() {
   const autoOpenAssessment = searchParams.get("newAssessment") === "1";
   const { profile, getIdToken } = useAuth();
   const { brand } = useTheme();
+  const toast = useToast();
 
   const todayIso = getSantiagoTodayIso();
   const [client, setClient] = useState<UserDoc | null>(null);
@@ -195,14 +208,21 @@ function CoachClientPlannerContent() {
 
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  // Editor & Preview Modal state
+  // Editor, Day Assign Modal, Save Week Modal & Preview Modal state
   const [editingDate, setEditingDate] = useState<string | null>(null);
   const [editingSession, setEditingSession] =
     useState<ScheduledSessionDoc | null>(null);
   const [previewSession, setPreviewSession] =
     useState<ScheduledSessionDoc | null>(null);
+  const [assignModalDate, setAssignModalDate] = useState<string | null>(null);
+  const [assignSearch, setAssignSearch] = useState("");
+  const [assigningRoutineId, setAssigningRoutineId] = useState<string | null>(
+    null
+  );
+  const [showSaveWeekModal, setShowSaveWeekModal] = useState(false);
+  const [saveWeekName, setSaveWeekName] = useState("");
+  const [savingWeek, setSavingWeek] = useState(false);
 
   // Notes inputs
   const [newPrivateNote, setNewPrivateNote] = useState("");
@@ -444,7 +464,9 @@ function CoachClientPlannerContent() {
     estimatedMinutes: number | null;
     focusTags: string[];
     coachNotes: string;
+    runningPlan?: import("@/types/routine").RunningPlan | null;
     phases: SessionPhase[];
+    sourceTemplateId?: string | null;
   }) {
     if (!profile || !editingDate || isReadOnly) return;
     const db = getFirebaseDb();
@@ -467,7 +489,9 @@ function CoachClientPlannerContent() {
       estimatedMinutes: draft.estimatedMinutes,
       focusTags: draft.focusTags,
       coachNotes: draft.coachNotes,
-      sourceTemplateId: editingSession?.sourceTemplateId ?? null,
+      runningPlan: draft.runningPlan ?? null,
+      sourceTemplateId:
+        draft.sourceTemplateId ?? editingSession?.sourceTemplateId ?? null,
       phases: draft.phases,
       status: editingSession?.status ?? "scheduled",
       activeLock: editingSession?.activeLock ?? null,
@@ -479,74 +503,188 @@ function CoachClientPlannerContent() {
     await setDoc(ref, clean);
     setEditingDate(null);
     setEditingSession(null);
-    setNotice("Sesión guardada en el planificador.");
+    toast.success("Rutina guardada en el planificador.");
     triggerReload();
   }
 
-  async function handleDeleteSession(sessionId: string) {
-    if (isReadOnly) return;
-    await deleteDoc(doc(getFirebaseDb(), "scheduledSessions", sessionId));
-    if (previewSession?.id === sessionId) setPreviewSession(null);
-    triggerReload();
-  }
+  async function handleAssignRoutineTemplateToDay(
+    tpl: TemplateDoc,
+    targetDate: string
+  ) {
+    if (!profile || isReadOnly) return;
+    setAssigningRoutineId(tpl.id);
+    try {
+      const db = getFirebaseDb();
+      const nowIso = new Date().toISOString();
+      const daySessions = allClientSessions.filter((s) => s.date === targetDate);
+      const raw = (tpl.payload ?? {}) as Partial<ScheduledSessionDoc>;
+      const flatBlocks = flattenSessionBlocks(raw.phases);
+      const nonEmptyBlocks = flatBlocks.filter((b) => b.items.length > 0);
+      const blocksToUse = nonEmptyBlocks.length > 0 ? nonEmptyBlocks : flatBlocks;
+      const phases: SessionPhase[] =
+        raw.type === "rest"
+          ? []
+          : blocksToUse.length > 0
+          ? [{ phase: "main", blocks: blocksToUse }]
+          : [];
 
-  async function handleDuplicateWeekToNext() {
-    if (!profile || isReadOnly || sessions.length === 0) return;
-    const db = getFirebaseDb();
-    const batch = writeBatch(db);
-    const nowIso = new Date().toISOString();
-    const nextWeekStart = shiftWeek(weekStart, 1);
-
-    for (const s of sessions) {
-      const targetDate = addDaysIso(s.date, 7);
       const ref = doc(collection(db, "scheduledSessions"));
-      const cloned: ScheduledSessionDoc = {
-        ...JSON.parse(JSON.stringify(s)),
+      const payload: ScheduledSessionDoc = {
         id: ref.id,
+        coachId: profile.uid,
+        clientId,
         date: targetDate,
-        weekStartDate: nextWeekStart,
+        weekStartDate: getWeekStartMonday(targetDate),
+        order: daySessions.length,
+        type: raw.type ?? "training",
+        title: raw.title || tpl.name,
+        estimatedMinutes: raw.estimatedMinutes ?? null,
+        focusTags: raw.focusTags ?? [],
+        coachNotes: raw.coachNotes ?? "",
+        sourceTemplateId: tpl.id,
+        phases,
         status: "scheduled",
         activeLock: null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      batch.set(ref, cloned);
+      await setDoc(ref, JSON.parse(JSON.stringify(payload)));
+      setAssignModalDate(null);
+      setAssignSearch("");
+      toast.success(`Rutina "${tpl.name}" asignada al ${targetDate}.`);
+      triggerReload();
+    } catch (err) {
+      console.error("[Planner] Assign routine template failed:", err);
+      toast.error("No se pudo asignar la rutina.", "Verificá los permisos o intentá nuevamente.");
+    } finally {
+      setAssigningRoutineId(null);
     }
-
-    await batch.commit();
-    setWeekStart(nextWeekStart);
-    setNotice(
-      `Semana duplicada hacia ${formatWeekRangeLabel(nextWeekStart)}.`
-    );
-    triggerReload();
   }
 
-  async function handleSaveWeekTemplate() {
-    if (sessions.length === 0) return;
-    const name = window.prompt(
-      "Nombre para esta plantilla de semana completa:",
-      `Semana base (${formatWeekRangeLabel(weekStart)})`
-    );
-    if (!name?.trim()) return;
-    const weekSessions = sessions.map((s) => {
-      const dayOffset = weekDays.findIndex((d) => d.dateIso === s.date);
-      return {
-        dayOffset: Math.max(0, dayOffset),
-        type: s.type,
-        title: s.title,
-        estimatedMinutes: s.estimatedMinutes ?? null,
-        focusTags: s.focusTags,
-        coachNotes: s.coachNotes ?? "",
-        phases: s.phases,
-      };
-    });
-    // Wrapped in `{ sessions: [...] }` map to satisfy firestore.rules `payload is map`
-    await saveTemplate("week", name.trim(), { sessions: weekSessions });
-    setNotice(`Semana guardada como plantilla "${name.trim()}".`);
-  }
-
-  async function handleApplyWeekTemplate(tpl: TemplateDoc) {
+  async function handleAssignRestDay(targetDate: string) {
     if (!profile || isReadOnly) return;
+    setAssigningRoutineId("__rest");
+    try {
+      const db = getFirebaseDb();
+      const nowIso = new Date().toISOString();
+      const daySessions = allClientSessions.filter((s) => s.date === targetDate);
+      const ref = doc(collection(db, "scheduledSessions"));
+      const payload: ScheduledSessionDoc = {
+        id: ref.id,
+        coachId: profile.uid,
+        clientId,
+        date: targetDate,
+        weekStartDate: getWeekStartMonday(targetDate),
+        order: daySessions.length,
+        type: "rest",
+        title: "Día de descanso",
+        estimatedMinutes: null,
+        focusTags: [],
+        coachNotes: "",
+        sourceTemplateId: null,
+        phases: [],
+        status: "scheduled",
+        activeLock: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await setDoc(ref, JSON.parse(JSON.stringify(payload)));
+      setAssignModalDate(null);
+      setAssignSearch("");
+      toast.success(`Día de descanso asignado al ${targetDate}.`);
+      triggerReload();
+    } catch {
+      toast.error("No se pudo asignar el día de descanso.");
+    } finally {
+      setAssigningRoutineId(null);
+    }
+  }
+
+  async function handleDeleteSession(sessionId: string) {
+    if (isReadOnly) return;
+    try {
+      await deleteDoc(doc(getFirebaseDb(), "scheduledSessions", sessionId));
+      if (previewSession?.id === sessionId) setPreviewSession(null);
+      toast.info("Sesión eliminada del planificador.");
+      triggerReload();
+    } catch {
+      toast.error("No se pudo eliminar la sesión.");
+    }
+  }
+
+  async function handleDuplicateWeekToNext() {
+    if (!profile || isReadOnly || sessions.length === 0) return;
+    try {
+      const db = getFirebaseDb();
+      const batch = writeBatch(db);
+      const nowIso = new Date().toISOString();
+      const nextWeekStart = shiftWeek(weekStart, 1);
+
+      for (const s of sessions) {
+        const targetDate = addDaysIso(s.date, 7);
+        const ref = doc(collection(db, "scheduledSessions"));
+        const cloned: ScheduledSessionDoc = {
+          ...JSON.parse(JSON.stringify(s)),
+          id: ref.id,
+          date: targetDate,
+          weekStartDate: nextWeekStart,
+          status: "scheduled",
+          activeLock: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        batch.set(ref, cloned);
+      }
+
+      await batch.commit();
+      setWeekStart(nextWeekStart);
+      toast.success(
+        `Semana duplicada hacia ${formatWeekRangeLabel(nextWeekStart)}.`
+      );
+      triggerReload();
+    } catch {
+      toast.error("No se pudo duplicar la semana.");
+    }
+  }
+
+  function openSaveWeekModal() {
+    if (sessions.length === 0) return;
+    setSaveWeekName(`Semana base (${formatWeekRangeLabel(weekStart)})`);
+    setShowSaveWeekModal(true);
+  }
+
+  async function handleSaveWeekTemplate(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = saveWeekName.trim();
+    if (!trimmed || sessions.length === 0) return;
+    setSavingWeek(true);
+    try {
+      const weekSessions = sessions.map((s) => {
+        const dayOffset = weekDays.findIndex((d) => d.dateIso === s.date);
+        return {
+          dayOffset: Math.max(0, dayOffset),
+          type: s.type,
+          title: s.title,
+          estimatedMinutes: s.estimatedMinutes ?? null,
+          focusTags: s.focusTags,
+          coachNotes: s.coachNotes ?? "",
+          phases: s.phases,
+        };
+      });
+      await saveTemplate("week", trimmed, { sessions: weekSessions });
+      setShowSaveWeekModal(false);
+      setSaveWeekName("");
+      toast.success(`Semana guardada como plantilla "${trimmed}".`);
+    } catch {
+      toast.error("No se pudo guardar la plantilla semanal.");
+    } finally {
+      setSavingWeek(false);
+    }
+  }
+
+  async function handleApplyWeekTemplate(tplId: string) {
+    const tpl = weekTemplates.find((w) => w.id === tplId);
+    if (!tpl || !profile || isReadOnly) return;
     const rawPayload = tpl.payload as
       | { sessions?: Array<Record<string, unknown>> }
       | Array<Record<string, unknown>>;
@@ -555,43 +693,47 @@ function CoachClientPlannerContent() {
       : rawPayload?.sessions ?? [];
     if (items.length === 0) return;
 
-    const db = getFirebaseDb();
-    const batch = writeBatch(db);
-    const nowIso = new Date().toISOString();
+    try {
+      const db = getFirebaseDb();
+      const batch = writeBatch(db);
+      const nowIso = new Date().toISOString();
 
-    items.forEach((item, idx) => {
-      const dayOffset = Number(item.dayOffset ?? 0);
-      const targetDate = addDaysIso(weekStart, dayOffset);
-      const ref = doc(collection(db, "scheduledSessions"));
-      batch.set(
-        ref,
-        JSON.parse(
-          JSON.stringify({
-            id: ref.id,
-            coachId: profile.uid,
-            clientId,
-            date: targetDate,
-            weekStartDate: weekStart,
-            order: idx,
-            type: item.type ?? "training",
-            title: item.title ?? "Sesión",
-            estimatedMinutes: item.estimatedMinutes ?? null,
-            focusTags: item.focusTags ?? [],
-            coachNotes: item.coachNotes ?? "",
-            sourceTemplateId: tpl.id,
-            phases: item.phases ?? [],
-            status: "scheduled",
-            activeLock: null,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          })
-        )
-      );
-    });
+      items.forEach((item, idx) => {
+        const dayOffset = Number(item.dayOffset ?? 0);
+        const targetDate = addDaysIso(weekStart, dayOffset);
+        const ref = doc(collection(db, "scheduledSessions"));
+        batch.set(
+          ref,
+          JSON.parse(
+            JSON.stringify({
+              id: ref.id,
+              coachId: profile.uid,
+              clientId,
+              date: targetDate,
+              weekStartDate: weekStart,
+              order: idx,
+              type: item.type ?? "training",
+              title: item.title ?? "Sesión",
+              estimatedMinutes: item.estimatedMinutes ?? null,
+              focusTags: item.focusTags ?? [],
+              coachNotes: item.coachNotes ?? "",
+              sourceTemplateId: tpl.id,
+              phases: item.phases ?? [],
+              status: "scheduled",
+              activeLock: null,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            })
+          )
+        );
+      });
 
-    await batch.commit();
-    setNotice(`Plantilla semanal "${tpl.name}" aplicada a esta semana.`);
-    triggerReload();
+      await batch.commit();
+      toast.success(`Plantilla semanal "${tpl.name}" aplicada a esta semana.`);
+      triggerReload();
+    } catch {
+      toast.error("No se pudo aplicar la plantilla semanal.");
+    }
   }
 
   async function handleAddPrivateNote(e: React.FormEvent) {
@@ -748,35 +890,66 @@ function CoachClientPlannerContent() {
     [allClientSessions, selectedHistoryDate]
   );
 
-  const blockTemplates = templates.filter((t) => t.kind === "block");
-  const routineTemplates = templates.filter((t) => t.kind === "routine");
-  const weekTemplates = templates.filter((t) => t.kind === "week");
+  const blockTemplates = useMemo(
+    () => templates.filter((t) => t.kind === "block"),
+    [templates]
+  );
+  const routineTemplates = useMemo(
+    () => templates.filter((t) => t.kind === "routine"),
+    [templates]
+  );
+  const weekTemplates = useMemo(
+    () => templates.filter((t) => t.kind === "week"),
+    [templates]
+  );
+
+  const weekTemplateOptions = useMemo<SearchableTemplateOption[]>(() => {
+    return weekTemplates.map((w) => {
+      const rawPayload = w.payload as
+        | { sessions?: Array<Record<string, unknown>> }
+        | Array<Record<string, unknown>>;
+      const items = Array.isArray(rawPayload)
+        ? rawPayload
+        : rawPayload?.sessions ?? [];
+      return {
+        id: w.id,
+        name: w.name,
+        meta: `${items.length} sesión(es) en la semana`,
+      };
+    });
+  }, [weekTemplates]);
+
+  const filteredAssignRoutines = useMemo(() => {
+    const q = assignSearch.trim().toLowerCase();
+    if (!q) return routineTemplates;
+    return routineTemplates.filter((tpl) => {
+      const raw = (tpl.payload ?? {}) as Partial<ScheduledSessionDoc>;
+      const hay = `${tpl.name} ${raw.title ?? ""} ${(raw.focusTags ?? []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [routineTemplates, assignSearch]);
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="space-y-6">
         {/* Top Breadcrumb & Client Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-4">
-          <div>
-            <Link
-              href="/coach/alumnos"
-              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-2"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Volver a alumnos
-            </Link>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-              {client ? `${client.firstName} ${client.lastName}` : "ALUMNO"}
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {client?.email}
-              {client?.clientProfile?.goal
-                ? ` · Objetivo: ${client.clientProfile.goal}`
-                : ""}
-              {isReadOnly
-                ? ` · Alumno de ${ownerCoachName || "otro entrenador"} (Solo lectura)`
-                : ""}
-            </p>
+          <div className="space-y-2.5">
+            <BackButton label="Volver a alumnos" href="/coach/alumnos" />
+            <div>
+              <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+                {client ? `${client.firstName} ${client.lastName}` : "ALUMNO"}
+              </h1>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {client?.email}
+                {client?.clientProfile?.goal
+                  ? ` · Objetivo: ${client.clientProfile.goal}`
+                  : ""}
+                {isReadOnly
+                  ? ` · Alumno de ${ownerCoachName || "otro entrenador"} (Solo lectura)`
+                  : ""}
+              </p>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 w-full sm:w-auto shrink-0">
@@ -823,28 +996,24 @@ function CoachClientPlannerContent() {
           </div>
         </div>
 
-        {notice && (
-          <div className="flex items-center justify-between border-l-2 border-brand-accent bg-card px-4 py-2.5 text-xs">
-            <span>{notice}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="text-muted-foreground"
-            >
-              Cerrar
-            </button>
-          </div>
-        )}
-
         {activeTab === "planner" && (
           <>
             {editingDate ? (
               <div className="space-y-4">
-                <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-                  {editingSession ? "Editar sesión" : "Nueva sesión"} · Fecha:{" "}
-                  <span className="text-foreground tabular-metrics">
-                    {editingDate}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <BackButton
+                    label="Volver al planificador"
+                    onClick={() => {
+                      setEditingDate(null);
+                      setEditingSession(null);
+                    }}
+                  />
+                  <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+                    {editingSession ? "Editar rutina asignada" : "Nueva rutina"} · Fecha:{" "}
+                    <span className="text-foreground tabular-metrics">
+                      {editingDate}
+                    </span>
+                  </div>
                 </div>
                 <SessionEditor
                   initialSession={editingSession ?? undefined}
@@ -852,6 +1021,11 @@ function CoachClientPlannerContent() {
                   tacticalBoards={tacticalBoards}
                   blockTemplates={blockTemplates}
                   routineTemplates={routineTemplates}
+                  submitLabel={
+                    editingSession
+                      ? "Guardar cambios"
+                      : "Guardar y asignar al día"
+                  }
                   onSave={handleSaveSession}
                   onSaveBlockTemplate={async (name: string, blk: SessionBlock) =>
                     saveTemplate(
@@ -984,32 +1158,23 @@ function CoachClientPlannerContent() {
 
                   {!isReadOnly && calendarView === "week" && (
                     <div className="flex flex-wrap items-center gap-2">
-                      {weekTemplates.length > 0 && (
-                        <select
-                          defaultValue=""
-                          onChange={(e) => {
-                            const found = weekTemplates.find(
-                              (w) => w.id === e.target.value
-                            );
-                            if (found) void handleApplyWeekTemplate(found);
-                            e.target.value = "";
-                          }}
-                          className="rounded-lg border border-input bg-secondary px-2.5 py-1.5 text-xs"
-                        >
-                          <option value="">Aplicar plantilla semanal...</option>
-                          {weekTemplates.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.name}
-                            </option>
-                          ))}
-                        </select>
+                      {weekTemplateOptions.length > 0 && (
+                        <TemplateSearchPicker
+                          options={weekTemplateOptions}
+                          onSelect={(id) => void handleApplyWeekTemplate(id)}
+                          buttonLabel="Aplicar semana plantilla"
+                          searchPlaceholder="Buscar semana por nombre..."
+                          emptyLabel="No se encontraron semanas."
+                          variant="outline"
+                          align="right"
+                        />
                       )}
                       <Button
                         variant="outline"
                         size="sm"
                         disabled={sessions.length === 0}
-                        onClick={handleSaveWeekTemplate}
-                        className="text-xs"
+                        onClick={openSaveWeekModal}
+                        className="text-xs h-9 rounded-full px-3.5"
                       >
                         Guardar semana
                       </Button>
@@ -1018,7 +1183,7 @@ function CoachClientPlannerContent() {
                         size="sm"
                         disabled={sessions.length === 0}
                         onClick={handleDuplicateWeekToNext}
-                        className="text-xs gap-1.5"
+                        className="text-xs h-9 rounded-full px-3.5 gap-1.5"
                       >
                         <Copy className="h-3.5 w-3.5" />
                         Duplicar a próx. semana
@@ -1173,13 +1338,13 @@ function CoachClientPlannerContent() {
                               size="sm"
                               variant="outline"
                               onClick={() => {
-                                setEditingSession(null);
-                                setEditingDate(day.dateIso);
+                                setAssignSearch("");
+                                setAssignModalDate(day.dateIso);
                               }}
                               className="w-full text-xs h-8 gap-1"
                             >
                               <Plus className="h-3.5 w-3.5" />
-                              Agregar
+                              Asignar
                             </Button>
                           )}
                         </div>
@@ -1235,10 +1400,10 @@ function CoachClientPlannerContent() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setEditingSession(null);
-                                    setEditingDate(cell.dateIso);
+                                    setAssignSearch("");
+                                    setAssignModalDate(cell.dateIso);
                                   }}
-                                  title="Agregar sesión este día"
+                                  title="Asignar rutina este día"
                                   className="text-xs text-muted-foreground hover:text-brand-accent"
                                 >
                                   +
@@ -2212,134 +2377,364 @@ function CoachClientPlannerContent() {
                   Día de descanso programado.
                 </p>
               ) : (
-                <div className="space-y-5">
-                  {previewSession.phases.map((ph) => {
-                    const nonEmptyBlocks = ph.blocks.filter(
-                      (b) => b.items.length > 0
-                    );
-                    if (nonEmptyBlocks.length === 0) return null;
-                    return (
-                      <div key={ph.phase} className="space-y-3">
-                        <div className="text-xs font-bold uppercase tracking-widest text-brand-accent">
-                          {PHASE_LABELS[ph.phase]}
+                <div className="space-y-4">
+                  {flattenSessionBlocks(previewSession.phases)
+                    .filter((b) => b.items.length > 0)
+                    .map((blk) => (
+                      <div
+                        key={blk.id}
+                        className="rounded-xl border border-border bg-secondary/20 p-3.5 sm:p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
+                          <span className="text-xs font-bold uppercase tracking-wider text-brand-accent">
+                            {blk.name}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {BLOCK_FORMAT_LABELS[blk.format]}
+                            {blk.rounds ? ` · ${blk.rounds} rondas` : ""}
+                            {blk.timeCapSec ? ` · ${blk.timeCapSec}s` : ""}
+                          </span>
                         </div>
 
-                        {nonEmptyBlocks.map((blk) => (
-                          <div
-                            key={blk.id}
-                            className="rounded-xl border border-border bg-secondary/20 p-3.5 sm:p-4 space-y-3"
-                          >
-                            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
-                              <span className="text-xs font-bold uppercase tracking-wider">
-                                {blk.name}
-                              </span>
-                              <span className="text-xs text-muted-foreground">
-                                {BLOCK_FORMAT_LABELS[blk.format]}
-                                {blk.rounds ? ` · ${blk.rounds} rondas` : ""}
-                                {blk.timeCapSec ? ` · ${blk.timeCapSec}s` : ""}
-                              </span>
-                            </div>
+                        <div className="divide-y divide-border">
+                          {blk.items.map((item, idx) => {
+                            const ex = item.exerciseId
+                              ? exercisesById.get(item.exerciseId)
+                              : undefined;
+                            const board = item.tacticalBoardId
+                              ? boardsById.get(item.tacticalBoardId)
+                              : undefined;
+                            const thumb = ex?.youtubeVideoId
+                              ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
+                              : ex?.fallbackMediaUrl;
+                            const s0 = item.sets[0];
 
-                            <div className="divide-y divide-border">
-                              {blk.items.map((item, idx) => {
-                                const ex = item.exerciseId
-                                  ? exercisesById.get(item.exerciseId)
-                                  : undefined;
-                                const board = item.tacticalBoardId
-                                  ? boardsById.get(item.tacticalBoardId)
-                                  : undefined;
-                                const thumb = ex?.youtubeVideoId
-                                  ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
-                                  : ex?.fallbackMediaUrl;
-                                const s0 = item.sets[0];
-
-                                return (
-                                  <div
-                                    key={item.id}
-                                    className="py-3 space-y-2.5"
-                                  >
-                                    <div className="flex items-start gap-3">
-                                      {item.itemType === "exercise" && (
-                                        <div className="w-20 aspect-video rounded-lg overflow-hidden border border-border bg-secondary shrink-0">
-                                          {thumb ? (
-                                            // eslint-disable-next-line @next/next/no-img-element
-                                            <img
-                                              src={thumb}
-                                              alt={item.exerciseNameSnapshot}
-                                              className="h-full w-full object-cover"
-                                            />
-                                          ) : (
-                                            <BrandMediaPlaceholder compact />
-                                          )}
-                                        </div>
+                            return (
+                              <div key={item.id} className="py-3 space-y-2.5">
+                                <div className="flex items-start gap-3">
+                                  {item.itemType === "exercise" && (
+                                    <div className="w-20 aspect-video rounded-lg overflow-hidden border border-border bg-secondary shrink-0">
+                                      {thumb ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                          src={thumb}
+                                          alt={item.exerciseNameSnapshot}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <BrandMediaPlaceholder compact />
                                       )}
+                                    </div>
+                                  )}
 
-                                      <div className="flex-1 min-w-0">
-                                        <div className="text-sm font-bold">
-                                          {idx + 1}. {item.exerciseNameSnapshot}
-                                        </div>
-
-                                        {item.itemType === "tactical_board" ? (
-                                          <div className="text-xs text-muted-foreground mt-0.5">
-                                            {s0?.targetTimeSec
-                                              ? `Duración: ${s0.targetTimeSec} seg`
-                                              : "Jugada táctica"}
-                                            {item.notes ? ` · ${item.notes}` : ""}
-                                          </div>
-                                        ) : (
-                                          <div className="text-xs text-muted-foreground tabular-metrics mt-0.5">
-                                            {item.sets.length} series
-                                            {s0?.targetReps
-                                              ? ` × ${s0.targetReps} reps`
-                                              : ""}
-                                            {s0?.targetWeight
-                                              ? ` · ${s0.targetWeight} kg`
-                                              : ""}
-                                            {s0?.targetTimeSec
-                                              ? ` · ${s0.targetTimeSec}s`
-                                              : ""}
-                                            {s0?.restSec
-                                              ? ` · Descanso ${s0.restSec}s`
-                                              : ""}
-                                            {s0?.tempo
-                                              ? ` · Tempo ${s0.tempo}`
-                                              : ""}
-                                          </div>
-                                        )}
-
-                                        {item.notes &&
-                                          item.itemType === "exercise" && (
-                                            <div className="text-xs text-muted-foreground mt-1 border-l-2 border-brand-accent pl-2">
-                                              {item.notes}
-                                            </div>
-                                          )}
-                                      </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-sm font-bold">
+                                      {idx + 1}. {item.exerciseNameSnapshot}
                                     </div>
 
-                                    {board && (
-                                      <TacticalBoardCanvas
-                                        title={board.title}
-                                        pitchType={board.pitchType}
-                                        steps={board.steps}
-                                        durationPerStepMs={
-                                          board.durationPerStepMs
-                                        }
-                                        editable={false}
-                                      />
+                                    {item.itemType === "tactical_board" ? (
+                                      <div className="text-xs text-muted-foreground mt-0.5">
+                                        {s0?.targetTimeSec
+                                          ? `Duración: ${s0.targetTimeSec} seg`
+                                          : "Jugada táctica"}
+                                        {item.notes ? ` · ${item.notes}` : ""}
+                                      </div>
+                                    ) : (
+                                      <div className="text-xs text-muted-foreground tabular-metrics mt-0.5">
+                                        {item.sets.length} series
+                                        {s0?.targetReps
+                                          ? ` × ${s0.targetReps} reps`
+                                          : ""}
+                                        {s0?.targetWeight
+                                          ? ` · ${s0.targetWeight} kg`
+                                          : ""}
+                                        {s0?.targetTimeSec
+                                          ? ` · ${s0.targetTimeSec}s`
+                                          : ""}
+                                        {s0?.restSec
+                                          ? ` · Descanso ${s0.restSec}s`
+                                          : ""}
+                                        {s0?.tempo
+                                          ? ` · Tempo ${s0.tempo}`
+                                          : ""}
+                                      </div>
                                     )}
+
+                                    {item.notes &&
+                                      item.itemType === "exercise" && (
+                                        <div className="text-xs text-muted-foreground mt-1 border-l-2 border-brand-accent pl-2">
+                                          {item.notes}
+                                        </div>
+                                      )}
                                   </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ))}
+                                </div>
+
+                                {board && (
+                                  <TacticalBoardCanvas
+                                    title={board.title}
+                                    pitchType={board.pitchType}
+                                    steps={board.steps}
+                                    durationPerStepMs={board.durationPerStepMs}
+                                    editable={false}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    );
-                  })}
+                    ))}
                 </div>
               )}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Day Assignment Chooser Modal: Assign Existing Coach Routine vs Create New */}
+        {assignModalDate && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+            style={{
+              paddingTop: "calc(env(safe-area-inset-top) + 1rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+            }}
+            onClick={() => setAssignModalDate(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
+                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+                    Planificar día · {assignModalDate}
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                    ASIGNAR ENTRENAMIENTO
+                  </h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Elegí una de tus rutinas para asignarla a este día, o creá una rutina nueva.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAssignModalDate(null)}
+                  aria-label="Cerrar"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-5 overflow-y-auto">
+                {/* Option 1: Assign Existing Routine Template */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-foreground">
+                      <Layers className="h-3.5 w-3.5 text-brand-accent" />
+                      Asignar rutina existente ({routineTemplates.length})
+                    </div>
+                  </div>
+
+                  {routineTemplates.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-border bg-secondary/25 p-4 text-xs text-muted-foreground text-center">
+                      Todavía no tenés rutinas guardadas en tus plantillas. Creá una nueva abajo o desde la sección <strong>Plantillas</strong>.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative flex items-center">
+                        <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={assignSearch}
+                          onChange={(e) => setAssignSearch(e.target.value)}
+                          placeholder="Buscar rutina por nombre o foco..."
+                          className="w-full rounded-xl border border-input bg-secondary/40 pl-9 pr-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                      </div>
+
+                      <div className="max-h-60 overflow-y-auto rounded-xl border border-border divide-y divide-border bg-secondary/15">
+                        {filteredAssignRoutines.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-muted-foreground">
+                            No se encontraron rutinas con ese nombre.
+                          </div>
+                        ) : (
+                          filteredAssignRoutines.slice(0, 12).map((tpl) => {
+                            const raw = (tpl.payload ?? {}) as Partial<ScheduledSessionDoc>;
+                            const flat = flattenSessionBlocks(raw.phases).filter(
+                              (b) => b.items.length > 0
+                            );
+                            const exCount = flat.reduce(
+                              (acc, b) => acc + b.items.length,
+                              0
+                            );
+                            const isBusy = assigningRoutineId === tpl.id;
+                            return (
+                              <button
+                                key={tpl.id}
+                                type="button"
+                                disabled={Boolean(assigningRoutineId)}
+                                onClick={() =>
+                                  void handleAssignRoutineTemplateToDay(
+                                    tpl,
+                                    assignModalDate
+                                  )
+                                }
+                                className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-3 hover:bg-brand-accent-soft transition-colors group disabled:opacity-60"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-bold text-foreground truncate group-hover:text-brand-accent transition-colors">
+                                    {tpl.name}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground tabular-metrics truncate mt-0.5">
+                                    {raw.type === "running"
+                                      ? "Corrida"
+                                      : raw.type === "tactical"
+                                      ? "Táctica"
+                                      : "Entrenamiento"}
+                                    {raw.estimatedMinutes
+                                      ? ` · ${raw.estimatedMinutes} min`
+                                      : ""}
+                                    {` · ${flat.length} bloque(s) · ${exCount} ejercicio(s)`}
+                                  </div>
+                                </div>
+                                <span className="inline-flex h-7 shrink-0 items-center rounded-full bg-brand-accent text-brand-accent-fg px-3 text-[11px] font-bold uppercase tracking-wider">
+                                  {isBusy ? "Asignando..." : "Asignar"}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                      {filteredAssignRoutines.length > 12 && (
+                        <p className="text-[11px] text-muted-foreground text-center">
+                          Mostrando 12 de {filteredAssignRoutines.length} rutinas — escribí para filtrar.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Option 2: Create New Routine or Rest Day */}
+                <div className="pt-4 border-t border-border space-y-2.5">
+                  <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                    O crear desde cero
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        const target = assignModalDate;
+                        setAssignModalDate(null);
+                        setEditingSession(null);
+                        setEditingDate(target);
+                      }}
+                      className="rounded-xl h-11 text-xs font-bold uppercase tracking-wider gap-1.5"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Crear rutina nueva
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={Boolean(assigningRoutineId)}
+                      onClick={() => void handleAssignRestDay(assignModalDate)}
+                      className="rounded-xl h-11 text-xs font-semibold gap-1.5"
+                    >
+                      <Moon className="h-4 w-4" />
+                      {assigningRoutineId === "__rest"
+                        ? "Asignando..."
+                        : "Día de descanso"}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Styled Save Week Modal (replaces browser window.prompt) */}
+        {showSaveWeekModal && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+            style={{
+              paddingTop: "calc(env(safe-area-inset-top) + 1rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+            }}
+            onClick={() => !savingWeek && setShowSaveWeekModal(false)}
+          >
+            <form
+              onSubmit={handleSaveWeekTemplate}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+                <div>
+                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
+                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
+                    Plantillas semanales
+                  </div>
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                    GUARDAR SEMANA
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingWeek}
+                  onClick={() => setShowSaveWeekModal(false)}
+                  aria-label="Cerrar"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="save-week-name"
+                  className={FIELD_LABEL_CLASS}
+                >
+                  Nombre para esta plantilla de semana *
+                </label>
+                <input
+                  id="save-week-name"
+                  required
+                  autoFocus
+                  value={saveWeekName}
+                  onChange={(e) => setSaveWeekName(e.target.value)}
+                  placeholder="Ej. Semana Upper/Lower A/B"
+                  className={FIELD_INPUT_CLASS}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Se guardarán las{" "}
+                  <strong className="text-foreground">
+                    {sessions.length} sesión(es)
+                  </strong>{" "}
+                  de la semana {formatWeekRangeLabel(weekStart)} en tus plantillas reutilizables.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={savingWeek}
+                  onClick={() => setShowSaveWeekModal(false)}
+                  className="rounded-full h-10 px-5 text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingWeek || !saveWeekName.trim()}
+                  className="rounded-full h-10 px-6 text-xs font-bold uppercase tracking-wider"
+                >
+                  {savingWeek ? "Guardando..." : "Guardar semana"}
+                </Button>
+              </div>
+            </form>
           </div>
         )}
       </div>

@@ -61,6 +61,15 @@ export interface ActiveSessionLock {
   heartbeatAt: string;
 }
 
+export interface RunningPlan {
+  kind: string;
+  targetDistanceKm?: number | null;
+  targetDurationMin?: number | null;
+  targetPace?: string;
+  targetZone?: string;
+  intervalsDetail?: string;
+}
+
 export interface ScheduledSessionDoc {
   id: string;
   coachId: string;
@@ -73,6 +82,7 @@ export interface ScheduledSessionDoc {
   estimatedMinutes?: number | null;
   focusTags: string[];
   coachNotes?: string;
+  runningPlan?: RunningPlan | null;
   sourceTemplateId?: string | null;
   phases: SessionPhase[];
   status: SessionStatus;
@@ -111,36 +121,29 @@ export const BLOCK_FORMAT_LABELS: Record<BlockFormat, string> = {
   dropset: "Dropset / Piramidal",
 };
 
+export function flattenSessionBlocks(phases?: SessionPhase[] | null): SessionBlock[] {
+  if (!phases || phases.length === 0) return [];
+  const order: SessionPhaseKey[] = ["pre", "main", "post"];
+  const sorted = [...phases].sort(
+    (a, b) => order.indexOf(a.phase) - order.indexOf(b.phase)
+  );
+  const blocks: SessionBlock[] = [];
+  for (const ph of sorted) {
+    for (const blk of ph.blocks ?? []) {
+      blocks.push(blk);
+    }
+  }
+  return blocks;
+}
+
 export function createEmptyPhases(): SessionPhase[] {
   return [
-    {
-      phase: "pre",
-      blocks: [
-        {
-          id: "blk_pre_1",
-          name: "Movilidad y activación",
-          format: "standard",
-          items: [],
-        },
-      ],
-    },
     {
       phase: "main",
       blocks: [
         {
           id: "blk_main_1",
-          name: "Fuerza principal",
-          format: "standard",
-          items: [],
-        },
-      ],
-    },
-    {
-      phase: "post",
-      blocks: [
-        {
-          id: "blk_post_1",
-          name: "Core / Recuperación",
+          name: "Bloque 1",
           format: "standard",
           items: [],
         },

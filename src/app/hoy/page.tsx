@@ -248,18 +248,14 @@ export default function ClientTodayPage() {
                 </div>
               )}
               {daySessions.map((sess, sessIdx) => {
-                const preCount =
-                  sess.phases
-                    .find((p) => p.phase === "pre")
-                    ?.blocks.reduce((a, b) => a + b.items.length, 0) ?? 0;
-                const mainCount =
-                  sess.phases
-                    .find((p) => p.phase === "main")
-                    ?.blocks.reduce((a, b) => a + b.items.length, 0) ?? 0;
-                const postCount =
-                  sess.phases
-                    .find((p) => p.phase === "post")
-                    ?.blocks.reduce((a, b) => a + b.items.length, 0) ?? 0;
+                const flatBlocks = sess.phases.flatMap((p) =>
+                  (p.blocks ?? []).filter((b) => b.items.length > 0)
+                );
+                const blocksCount = flatBlocks.length;
+                const totalItemsCount = flatBlocks.reduce(
+                  (a, b) => a + b.items.length,
+                  0
+                );
 
                 const isCoachLocked =
                   Boolean(sess.activeLock) &&
@@ -332,6 +328,25 @@ export default function ClientTodayPage() {
                       <h2 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
                         {sess.title}
                       </h2>
+                      {sess.type === "running" && sess.runningPlan && (
+                        <div className="text-xs font-semibold text-brand-accent mt-2 tabular-metrics">
+                          {[
+                            sess.runningPlan.kind,
+                            sess.runningPlan.targetDistanceKm
+                              ? `${sess.runningPlan.targetDistanceKm} km`
+                              : "",
+                            sess.runningPlan.targetDurationMin
+                              ? `${sess.runningPlan.targetDurationMin} min`
+                              : "",
+                            sess.runningPlan.targetPace
+                              ? `@ ${sess.runningPlan.targetPace} /km`
+                              : "",
+                            sess.runningPlan.targetZone || "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
                       {sess.coachNotes && (
                         <p className="text-xs text-muted-foreground mt-2 leading-relaxed">
                           {sess.coachNotes}
@@ -340,31 +355,32 @@ export default function ClientTodayPage() {
                     </div>
 
                     {sess.type !== "rest" &&
-                      (preCount + mainCount + postCount > 0 ||
-                        sess.type !== "running") && (
+                      (totalItemsCount > 0 || sess.type !== "running") && (
                       <div className="grid grid-cols-3 pt-3 border-t border-border divide-x divide-border text-xs">
                         <div className="pr-3">
                           <div className="uppercase tracking-wider text-muted-foreground">
-                            Pre
+                            Bloques
                           </div>
                           <div className="font-bold tabular-metrics mt-0.5">
-                            {preCount} ítem(s)
+                            {blocksCount}
                           </div>
                         </div>
                         <div className="px-3">
                           <div className="uppercase tracking-wider text-muted-foreground">
-                            Entreno
+                            Ejercicios
                           </div>
                           <div className="font-bold tabular-metrics mt-0.5">
-                            {mainCount} ítem(s)
+                            {totalItemsCount}
                           </div>
                         </div>
                         <div className="pl-3">
                           <div className="uppercase tracking-wider text-muted-foreground">
-                            Post
+                            Duración
                           </div>
                           <div className="font-bold tabular-metrics mt-0.5">
-                            {postCount} ítem(s)
+                            {sess.estimatedMinutes
+                              ? `${sess.estimatedMinutes} min`
+                              : "Libre"}
                           </div>
                         </div>
                       </div>
@@ -378,7 +394,7 @@ export default function ClientTodayPage() {
                             sesión en vivo.
                           </div>
                         ) : sess.type === "running" &&
-                          preCount + mainCount + postCount === 0 ? (
+                          totalItemsCount === 0 ? (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <Link
                               href="/progreso"

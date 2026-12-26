@@ -13,6 +13,7 @@ import {
   where,
 } from "firebase/firestore";
 import {
+  Activity,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -31,12 +32,16 @@ import {
   YouTubeFacade,
 } from "@/components/media/YouTubeFacade";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
+import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
+import { parseGpxFile } from "@/lib/running/gpx";
+import { formatPaceSecPerKm } from "@/types/running";
 import type { ExerciseDoc } from "@/types/exercise";
 import {
   BLOCK_FORMAT_LABELS,
+  flattenSessionBlocks,
   PHASE_LABELS,
   type ScheduledSessionDoc,
   type SessionItem,
@@ -133,6 +138,12 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
   const [exerciseTimerRunning, setExerciseTimerRunning] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  // Running session actuals (Prescripto vs. Real)
+  const [runDistKm, setRunDistKm] = useState("");
+  const [runDurMin, setRunDurMin] = useState("");
+  const [runAvgHr, setRunAvgHr] = useState("");
+  const [runElevM, setRunElevM] = useState("");
 
   // Modals (video in full-routine view, exercise substitution)
   const [videoModalExercise, setVideoModalExercise] =
@@ -604,6 +615,38 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
 
       const cleanLog = JSON.parse(JSON.stringify(logDoc));
       await setDoc(logRef, cleanLog);
+
+      if (
+        session.type === "running" &&
+        Number(runDistKm) > 0 &&
+        Number(runDurMin) > 0
+      ) {
+        try {
+          const token = await getIdToken();
+          if (token) {
+            await fetch("/api/running/logs", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                clientId: session.clientId,
+                date: session.date,
+                title: session.title,
+                distanceKm: Number(runDistKm),
+                movingTimeSec: Math.round(Number(runDurMin) * 60),
+                avgHr: runAvgHr ? Number(runAvgHr) : null,
+                elevationGainM: runElevM ? Number(runElevM) : null,
+                notes: feedback.trim(),
+              }),
+            });
+          }
+        } catch {
+          // Non-blocking: workoutLog + session completion already succeeded
+        }
+      }
+
       await updateDoc(doc(db, "scheduledSessions", session.id), {
         status: "completed",
         activeLock: null,
@@ -641,9 +684,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
         <p className="text-sm text-muted-foreground">
           {loadError || "Sesión no encontrada."}
         </p>
-        <Button variant="outline" onClick={() => router.back()}>
-          Volver
-        </Button>
+        <BackButton label="Volver" onClick={() => router.back()} />
       </div>
     );
   }
@@ -669,16 +710,14 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {mode === "coach" && (
                 <>
-                  <button
-                    type="button"
+                  <BackButton
+                    label="Salir"
                     onClick={async () => {
                       await releaseLock();
                       router.back();
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-semibold text-foreground hover:bg-secondary shrink-0"
-                  >
-                    ← Salir
-                  </button>
+                    className="h-8 px-3"
+                  />
                   <span className="h-2 w-2 rounded-full bg-brand-accent shrink-0" />
                   <span className="truncate">
                     {clientDoc
@@ -688,16 +727,14 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 </>
               )}
               {mode === "client" && (
-                <button
-                  type="button"
+                <BackButton
+                  label="Salir"
                   onClick={async () => {
                     await releaseLock();
                     router.push("/hoy");
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-secondary shrink-0"
-                >
-                  ← Salir
-                </button>
+                  className="h-8 px-3"
+                />
               )}
               {isOffline && (
                 <span className="inline-flex items-center gap-1 text-destructive shrink-0">
@@ -745,13 +782,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
             <p className="text-sm text-muted-foreground leading-relaxed">
               {lockBlockedMessage}
             </p>
-            <Button
-              variant="outline"
-              onClick={() => router.back()}
-              className="rounded-full"
-            >
-              Volver
-            </Button>
+            <BackButton label="Volver" onClick={() => router.back()} />
           </div>
         )}
 
@@ -779,40 +810,34 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
               )}
             </div>
 
-            {/* Phase Breakdown Preview */}
+            {/* Block Breakdown Preview */}
             <div className="space-y-4">
-              {session.phases.map((ph) => {
-                const blocks = ph.blocks.filter((b) => b.items.length > 0);
-                if (blocks.length === 0) return null;
-                return (
-                  <div key={ph.phase} className="space-y-2.5">
-                    <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                      {PHASE_LABELS[ph.phase]}
+              {flattenSessionBlocks(session.phases)
+                .filter((b) => b.items.length > 0)
+                .map((blk) => (
+                  <div
+                    key={blk.id}
+                    className="rounded-2xl border border-border bg-card p-4 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-brand-accent">
+                        {blk.name}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {BLOCK_FORMAT_LABELS[blk.format]}
+                      </span>
                     </div>
-                    {blocks.map((blk) => (
-                      <div
-                        key={blk.id}
-                        className="rounded-2xl border border-border bg-card p-4 space-y-2"
-                      >
-                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
-                          <span className="text-xs font-bold uppercase tracking-wider">
-                            {blk.name}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {BLOCK_FORMAT_LABELS[blk.format]}
-                          </span>
-                        </div>
-                        <div className="divide-y divide-border">
-                          {blk.items.map((it) => {
-                            const ex = it.exerciseId
-                              ? exercisesMap.get(it.exerciseId)
-                              : undefined;
-                            const thumb = ex?.youtubeVideoId
-                              ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
-                              : ex?.fallbackMediaUrl;
-                            const s0 = it.sets[0];
-                            return (
-                              <div
+                    <div className="divide-y divide-border">
+                      {blk.items.map((it) => {
+                        const ex = it.exerciseId
+                          ? exercisesMap.get(it.exerciseId)
+                          : undefined;
+                        const thumb = ex?.youtubeVideoId
+                          ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
+                          : ex?.fallbackMediaUrl;
+                        const s0 = it.sets[0];
+                        return (
+                          <div
                                 key={it.id}
                                 className="py-2.5 flex items-center gap-3"
                               >
@@ -857,10 +882,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                           })}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                );
-              })}
+                ))}
             </div>
 
             <Button
@@ -875,6 +897,146 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
             </Button>
           </div>
         )}
+
+        {/* STAGE 2: RUNNING ACTUALS CARD (Prescripto vs. Real) */}
+        {!lockBlockedMessage &&
+          stage === "active" &&
+          session.type === "running" && (
+            <div className="rounded-2xl border border-brand-accent/30 bg-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-brand-accent">
+                    <Activity className="h-3.5 w-3.5" />
+                    Registro de corrida (Prescripto vs. Real)
+                  </div>
+                  {session.runningPlan && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Objetivo: {session.runningPlan.kind}
+                      {session.runningPlan.targetDistanceKm
+                        ? ` · ${session.runningPlan.targetDistanceKm} km`
+                        : ""}
+                      {session.runningPlan.targetDurationMin
+                        ? ` · ${session.runningPlan.targetDurationMin} min`
+                        : ""}
+                      {session.runningPlan.targetPace
+                        ? ` · ${session.runningPlan.targetPace} /km`
+                        : ""}
+                      {session.runningPlan.targetZone
+                        ? ` · ${session.runningPlan.targetZone}`
+                        : ""}
+                    </p>
+                  )}
+                  {session.runningPlan?.intervalsDetail && (
+                    <p className="text-xs text-foreground mt-1">
+                      {session.runningPlan.intervalsDetail}
+                    </p>
+                  )}
+                </div>
+                <label className="cursor-pointer rounded-full border border-border bg-secondary px-3 py-1.5 text-xs font-semibold hover:border-brand-accent shrink-0">
+                  Importar .GPX
+                  <input
+                    type="file"
+                    accept=".gpx,application/gpx+xml"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const g = await parseGpxFile(f);
+                      if (!g) return;
+                      if (g.distanceKm) setRunDistKm(g.distanceKm);
+                      if (g.durationMin) setRunDurMin(g.durationMin);
+                      if (g.elevationGainM) setRunElevM(g.elevationGainM);
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                    Distancia real (km)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={runDistKm}
+                    onChange={(e) => setRunDistKm(e.target.value)}
+                    placeholder={
+                      session.runningPlan?.targetDistanceKm
+                        ? String(session.runningPlan.targetDistanceKm)
+                        : "8.0"
+                    }
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm tabular-metrics"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                    Tiempo real (min)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={runDurMin}
+                    onChange={(e) => setRunDurMin(e.target.value)}
+                    placeholder={
+                      session.runningPlan?.targetDurationMin
+                        ? String(session.runningPlan.targetDurationMin)
+                        : "42"
+                    }
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm tabular-metrics"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                    FC prom. (bpm)
+                  </label>
+                  <input
+                    type="number"
+                    min="40"
+                    max="240"
+                    value={runAvgHr}
+                    onChange={(e) => setRunAvgHr(e.target.value)}
+                    placeholder="152"
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm tabular-metrics"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+                    Desnivel + (m)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={runElevM}
+                    onChange={(e) => setRunElevM(e.target.value)}
+                    placeholder="90"
+                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm tabular-metrics"
+                  />
+                </div>
+              </div>
+
+              {Number(runDistKm) > 0 && Number(runDurMin) > 0 && (
+                <div className="text-xs font-semibold text-brand-accent tabular-metrics">
+                  Ritmo real calculado:{" "}
+                  {formatPaceSecPerKm(
+                    (Number(runDurMin) * 60) / Number(runDistKm)
+                  )}
+                </div>
+              )}
+
+              {entries.length === 0 && (
+                <Button
+                  type="button"
+                  onClick={() => setStage("review")}
+                  className="w-full rounded-full font-bold uppercase tracking-wider h-11 text-xs"
+                >
+                  Revisar y completar corrida
+                </Button>
+              )}
+            </div>
+          )}
 
         {/* STAGE 2: ACTIVE WORKOUT (DUAL VIEW: FOCUS <-> FULL ROUTINE) */}
         {!lockBlockedMessage && stage === "active" && entries.length > 0 && (
