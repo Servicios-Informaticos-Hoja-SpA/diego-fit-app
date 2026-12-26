@@ -8,12 +8,17 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { TodaySkeleton } from "@/components/ui/Skeletons";
 import {
-  formatWeekRangeLabel,
   getSantiagoTodayIso,
   getWeekDays,
   getWeekStartMonday,
 } from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import {
+  getOfflineOutbox,
+  loadOfflineWeekSnapshot,
+  saveOfflineWeekSnapshot,
+} from "@/lib/offline/outbox";
+import type { ExerciseDoc } from "@/types/exercise";
 import type { ScheduledSessionDoc } from "@/types/routine";
 
 export default function ClientTodayPage() {
@@ -68,11 +73,59 @@ export default function ClientTodayPage() {
             where("weekStartDate", "==", realWeekStart)
           )
         );
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id }))
+          .sort((a, b) => a.order - b.order);
+
+        const pendingIds = new Set(
+          getOfflineOutbox(profile!.uid)
+            .filter((o) => o.kind === "workout_complete")
+            .map((o) => o.sessionId)
+        );
+        const merged = list.map((s) =>
+          pendingIds.has(s.id) ? { ...s, status: "completed" as const } : s
+        );
+
         if (!cancelled) {
-          const list = snap.docs
-            .map((d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id }))
-            .sort((a, b) => a.order - b.order);
-          setWeekSessions(list);
+          setWeekSessions(merged);
+        }
+
+        // Pre-cache exercises for the current week so offline workouts always open
+        if (merged.length > 0 && navigator.onLine) {
+          const exIds = Array.from(
+            new Set(
+              merged.flatMap((s) =>
+                s.phases.flatMap((p) =>
+                  p.blocks.flatMap((b) =>
+                    b.items.map((it) => it.exerciseId).filter(Boolean)
+                  )
+                )
+              )
+            )
+          ) as string[];
+          const exSnap = await getDocs(
+            query(collection(db, "exercises"), where("scope", "==", "global"))
+          ).catch(() => null);
+          const allEx: ExerciseDoc[] = exSnap
+            ? exSnap.docs
+                .map((d) => ({ ...(d.data() as ExerciseDoc), id: d.id }))
+                .filter((e) => exIds.length === 0 || exIds.includes(e.id))
+            : [];
+          saveOfflineWeekSnapshot(profile!.uid, merged, allEx);
+        }
+      } catch {
+        const cached = loadOfflineWeekSnapshot(profile!.uid);
+        if (cached && !cancelled) {
+          const pendingIds = new Set(
+            getOfflineOutbox(profile!.uid)
+              .filter((o) => o.kind === "workout_complete")
+              .map((o) => o.sessionId)
+          );
+          setWeekSessions(
+            cached.sessions.map((s) =>
+              pendingIds.has(s.id) ? { ...s, status: "completed" as const } : s
+            )
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -102,16 +155,12 @@ export default function ClientTodayPage() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Semana actual · {formatWeekRangeLabel(currentWeekStart)}
-              {isOffline && (
-                <span className="inline-flex items-center gap-1 text-destructive">
-                  <WifiOff className="h-3.5 w-3.5" /> Sin conexión
-                </span>
-              )}
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+            {isOffline && (
+              <div className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-destructive mb-1">
+                <WifiOff className="h-3.5 w-3.5" /> Sin conexión
+              </div>
+            )}
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
               {selectedDayInfo.label} {selectedDayInfo.dayNumber} · PROGRAMACIÓN
             </h1>
           </div>

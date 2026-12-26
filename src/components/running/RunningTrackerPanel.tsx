@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/FormDrawer";
 import { useToast } from "@/components/ui/ToastProvider";
 import { getSantiagoTodayIso, getWeekStartMonday } from "@/lib/date/santiago";
+import { enqueueOfflineItem } from "@/lib/offline/outbox";
 import { parseGpxFile } from "@/lib/running/gpx";
 import {
   formatDurationSec,
@@ -95,6 +96,52 @@ export function RunningTrackerPanel({
       return;
     }
     setSavingRun(true);
+    const payload = {
+      clientId,
+      date: runDate,
+      title: runTitle.trim() || "Corrida",
+      distanceKm: km,
+      movingTimeSec: Math.round(mins * 60),
+      avgHr: avgHr ? Number(avgHr) : null,
+      elevationGainM: elevationGainM ? Number(elevationGainM) : null,
+      notes: runNotes.trim(),
+    };
+
+    if (!navigator.onLine) {
+      enqueueOfflineItem(clientId, {
+        id: `run_${Date.now()}`,
+        kind: "running_log",
+        createdAt: new Date().toISOString(),
+        payload,
+      });
+      const localRun: RunningLogDoc = {
+        id: `pending_${Date.now()}`,
+        clientId,
+        date: payload.date,
+        title: `${payload.title} (Pendiente)`,
+        distanceKm: Number(km.toFixed(2)),
+        movingTimeSec: payload.movingTimeSec,
+        paceSecPerKm: Math.round(payload.movingTimeSec / km),
+        avgHr: payload.avgHr,
+        elevationGainM: payload.elevationGainM,
+        notes: payload.notes,
+        source: "manual",
+        externalId: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setRuns((prev) => [localRun, ...prev]);
+      setDrawerOpen(false);
+      setDistanceKm("");
+      setDurationMin("");
+      setAvgHr("");
+      setElevationGainM("");
+      setRunNotes("");
+      setSavingRun(false);
+      toast.success("Corrida guardada offline · Se subirá al volver la señal.");
+      return;
+    }
+
     try {
       const token = await getIdToken();
       if (!token) return;
@@ -104,16 +151,7 @@ export function RunningTrackerPanel({
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          clientId,
-          date: runDate,
-          title: runTitle.trim() || "Corrida",
-          distanceKm: km,
-          movingTimeSec: Math.round(mins * 60),
-          avgHr: avgHr ? Number(avgHr) : null,
-          elevationGainM: elevationGainM ? Number(elevationGainM) : null,
-          notes: runNotes.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         setDrawerOpen(false);

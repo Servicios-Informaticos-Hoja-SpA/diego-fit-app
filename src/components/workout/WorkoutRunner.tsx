@@ -34,7 +34,13 @@ import {
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
 import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/ToastProvider";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import {
+  enqueueOfflineItem,
+  loadOfflineWeekSnapshot,
+  markOfflineSessionCompleted,
+} from "@/lib/offline/outbox";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import { parseGpxFile } from "@/lib/running/gpx";
 import {
@@ -111,6 +117,7 @@ function playBeep() {
 
 export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
   const { profile, loading: authLoading, getIdToken } = useAuth();
+  const toast = useToast();
   const router = useRouter();
 
   const [session, setSession] = useState<ScheduledSessionDoc | null>(null);
@@ -188,15 +195,28 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
     async function load() {
       try {
         const db = getFirebaseDb();
-        const sessSnap = await getDoc(doc(db, "scheduledSessions", sessionId));
-        if (!sessSnap.exists() || cancelled) {
+        let sess: ScheduledSessionDoc | null = null;
+        try {
+          const sessSnap = await getDoc(doc(db, "scheduledSessions", sessionId));
+          if (sessSnap.exists()) {
+            sess = {
+              ...(sessSnap.data() as ScheduledSessionDoc),
+              id: sessSnap.id,
+            };
+          }
+        } catch {
+          // Offline fallback below
+        }
+
+        const offlineSnap = loadOfflineWeekSnapshot(profile!.uid);
+        if (!sess && offlineSnap) {
+          sess = offlineSnap.sessions.find((s) => s.id === sessionId) ?? null;
+        }
+
+        if (!sess || cancelled) {
           setLoading(false);
           return;
         }
-        const sess = {
-          ...(sessSnap.data() as ScheduledSessionDoc),
-          id: sessSnap.id,
-        };
         setSession(sess);
 
         // Check active lock held by another role/user
@@ -236,6 +256,11 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
         }
 
         const nextExMap = new Map<string, ExerciseDoc>();
+        if (offlineSnap) {
+          for (const ex of offlineSnap.exercises) {
+            nextExMap.set(ex.id, ex);
+          }
+        }
         await Promise.all(
           Array.from(exIds).map(async (id) => {
             try {
@@ -619,14 +644,46 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
         updatedAt: nowIso,
       };
 
-      const cleanLog = JSON.parse(JSON.stringify(logDoc));
-      await setDoc(logRef, cleanLog);
-
-      if (
+      const runningPayload =
         session.type === "running" &&
         Number(runDistKm) > 0 &&
         Number(runDurMin) > 0
-      ) {
+          ? {
+              clientId: session.clientId,
+              date: session.date,
+              title: session.title,
+              distanceKm: Number(runDistKm),
+              movingTimeSec: Math.round(Number(runDurMin) * 60),
+              avgHr: runAvgHr ? Number(runAvgHr) : null,
+              elevationGainM: runElevM ? Number(runElevM) : null,
+              notes: feedback.trim(),
+            }
+          : null;
+
+      if (!navigator.onLine && mode === "client") {
+        enqueueOfflineItem(profile.uid, {
+          id: `off_${Date.now()}`,
+          kind: "workout_complete",
+          createdAt: nowIso,
+          sessionId: session.id,
+          logDoc,
+          runningPayload,
+        });
+        markOfflineSessionCompleted(profile.uid, session.id);
+        try {
+          window.localStorage.removeItem(draftKey);
+        } catch {
+          // Ignore
+        }
+        toast.success("Guardado en tu teléfono · Se subirá al volver la señal.");
+        router.replace("/hoy");
+        return;
+      }
+
+      const cleanLog = JSON.parse(JSON.stringify(logDoc));
+      await setDoc(logRef, cleanLog);
+
+      if (runningPayload) {
         try {
           const token = await getIdToken();
           if (token) {
@@ -636,16 +693,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${token}`,
               },
-              body: JSON.stringify({
-                clientId: session.clientId,
-                date: session.date,
-                title: session.title,
-                distanceKm: Number(runDistKm),
-                movingTimeSec: Math.round(Number(runDurMin) * 60),
-                avgHr: runAvgHr ? Number(runAvgHr) : null,
-                elevationGainM: runElevM ? Number(runElevM) : null,
-                notes: feedback.trim(),
-              }),
+              body: JSON.stringify(runningPayload),
             });
           }
         } catch {

@@ -2,8 +2,10 @@ import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth/AuthProvider";
+import { OfflineSyncProvider } from "@/components/pwa/OfflineSyncProvider";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { GuidedTourProvider } from "@/components/tour/GuidedTourProvider";
+import { ToastProvider } from "@/components/ui/ToastProvider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -72,11 +74,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col bg-background text-foreground selection:bg-brand-accent selection:text-brand-accent-fg">
         <ThemeProvider>
-          <AuthProvider>
-            <Suspense fallback={null}>
-              <GuidedTourProvider>{children}</GuidedTourProvider>
-            </Suspense>
-          </AuthProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <OfflineSyncProvider>
+                <Suspense fallback={null}>
+                  <GuidedTourProvider>{children}</GuidedTourProvider>
+                </Suspense>
+              </OfflineSyncProvider>
+            </AuthProvider>
+          </ToastProvider>
         </ThemeProvider>
       </body>
     </html>
