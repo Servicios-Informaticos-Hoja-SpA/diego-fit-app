@@ -30,6 +30,10 @@ import {
 import { useToast } from "@/components/ui/ToastProvider";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import {
+  computeRunningStagesTimeline,
+  formatOffsetClock,
+} from "@/lib/running/stages";
+import {
   CATEGORY_LABELS,
   EQUIPMENT_LABELS,
   MUSCLE_LABELS,
@@ -42,6 +46,7 @@ import {
   type BlockFormat,
   type PrescribedSet,
   type RunningPlan,
+  type RunningStage,
   type ScheduledSessionDoc,
   type SessionBlock,
   type SessionItem,
@@ -197,6 +202,33 @@ export function SessionEditor({
   const [runIntervalsDetail, setRunIntervalsDetail] = useState(
     initialSession?.runningPlan?.intervalsDetail || ""
   );
+  const [runStages, setRunStages] = useState<RunningStage[]>(
+    initialSession?.runningPlan?.stages ?? []
+  );
+
+  const stageSummary = computeRunningStagesTimeline(runStages);
+
+  function addRunningStage(
+    presetLabel: string,
+    mode: "distance" | "time" = "distance",
+    value = 2,
+    repeat = 1,
+    targetPace = "5:30"
+  ) {
+    setRunStages((prev) => [
+      ...prev,
+      {
+        id: uid("stg"),
+        label: presetLabel,
+        mode,
+        value,
+        repeat,
+        restSec: repeat > 1 ? 90 : null,
+        targetPace,
+        targetZone: "",
+      },
+    ]);
+  }
 
   const blockTemplateOptions = useMemo<SearchableTemplateOption[]>(() => {
     return blockTemplates.map((bt) => {
@@ -471,6 +503,27 @@ export function SessionEditor({
     }
     setFocusTagsText((p.focusTags ?? []).join(", "));
     setCoachNotes(p.coachNotes ?? "");
+    if (p.runningPlan) {
+      setRunKind(p.runningPlan.kind || "Fondo / Rodaje");
+      setRunDistanceKm(
+        p.runningPlan.targetDistanceKm
+          ? String(p.runningPlan.targetDistanceKm)
+          : ""
+      );
+      setRunDurationMin(
+        p.runningPlan.targetDurationMin
+          ? String(p.runningPlan.targetDurationMin)
+          : ""
+      );
+      setRunTargetPace(p.runningPlan.targetPace || "");
+      setRunTargetZone(p.runningPlan.targetZone || "");
+      setRunIntervalsDetail(p.runningPlan.intervalsDetail || "");
+      setRunStages(
+        p.runningPlan.stages
+          ? (JSON.parse(JSON.stringify(p.runningPlan.stages)) as RunningStage[])
+          : []
+      );
+    }
     setSourceTemplateId(tpl.id);
 
     const flat = flattenSessionBlocks(p.phases);
@@ -529,17 +582,26 @@ export function SessionEditor({
     setSaving(true);
     try {
       const serializedPhases: SessionPhase[] =
-        type === "rest" ? [] : [{ phase: "main", blocks }];
+        type === "rest" || type === "running" ? [] : [{ phase: "main", blocks }];
 
       const runningPlan: RunningPlan | null =
         type === "running"
           ? {
               kind: runKind,
-              targetDistanceKm: runDistanceKm ? Number(runDistanceKm) : null,
-              targetDurationMin: runDurationMin ? Number(runDurationMin) : null,
+              targetDistanceKm: runDistanceKm
+                ? Number(runDistanceKm)
+                : stageSummary.totalDistanceKm > 0
+                ? stageSummary.totalDistanceKm
+                : null,
+              targetDurationMin: runDurationMin
+                ? Number(runDurationMin)
+                : stageSummary.totalDurationSec > 0
+                ? Math.round(stageSummary.totalDurationSec / 60)
+                : null,
               targetPace: runTargetPace.trim() || undefined,
               targetZone: runTargetZone.trim() || undefined,
               intervalsDetail: runIntervalsDetail.trim() || undefined,
+              stages: runStages,
             }
           : null;
 
@@ -743,7 +805,7 @@ export function SessionEditor({
           </div>
           <div>
             <label className={FIELD_LABEL_CLASS}>
-              Estructura / Intervalos (opcional)
+              Estructura / notas de ritmos (opcional)
             </label>
             <input
               value={runIntervalsDetail}
@@ -752,11 +814,204 @@ export function SessionEditor({
               className={FIELD_INPUT_CLASS}
             />
           </div>
+
+          {/* Running Stages Builder */}
+          <div className="pt-3 border-t border-border space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold uppercase tracking-widest text-foreground">
+                Etapas / cambios de ritmo ({runStages.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => addRunningStage("Calentamiento", "distance", 2, 1, "5:50")}
+                  className="h-7 px-2.5 text-[11px] rounded-full"
+                >
+                  + Calentamiento
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => addRunningStage("Bloque ritmo", "distance", 6, 1, "5:00")}
+                  className="h-7 px-2.5 text-[11px] rounded-full"
+                >
+                  + Ritmo
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => addRunningStage("Pasadas / Intervalos", "distance", 0.8, 6, "4:25")}
+                  className="h-7 px-2.5 text-[11px] rounded-full"
+                >
+                  + Pasadas
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => addRunningStage("Vuelta a la calma", "distance", 1.5, 1, "6:00")}
+                  className="h-7 px-2.5 text-[11px] rounded-full"
+                >
+                  + Soltar
+                </Button>
+              </div>
+            </div>
+
+            {runStages.length > 0 && (
+              <div className="space-y-2">
+                {runStages.map((stg, idx) => {
+                  const tl = stageSummary.items[idx];
+                  return (
+                    <div
+                      key={stg.id}
+                      className="rounded-xl border border-border bg-secondary/20 p-3 space-y-2"
+                    >
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center">
+                        <input
+                          value={stg.label}
+                          onChange={(e) =>
+                            setRunStages((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, label: e.target.value } : x
+                              )
+                            )
+                          }
+                          placeholder="Etapa"
+                          className={`${FIELD_INPUT_CLASS} col-span-2 sm:col-span-3 py-1.5 text-xs font-semibold`}
+                        />
+                        <select
+                          value={stg.mode}
+                          onChange={(e) =>
+                            setRunStages((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? { ...x, mode: e.target.value as "distance" | "time" }
+                                  : x
+                              )
+                            )
+                          }
+                          className={`${FIELD_INPUT_CLASS} sm:col-span-2 py-1.5 text-xs`}
+                        >
+                          <option value="distance">km</option>
+                          <option value="time">min</option>
+                        </select>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0.1"
+                          value={stg.value}
+                          onChange={(e) =>
+                            setRunStages((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, value: Number(e.target.value) } : x
+                              )
+                            )
+                          }
+                          title={stg.mode === "distance" ? "Kilómetros" : "Minutos"}
+                          className={`${FIELD_INPUT_CLASS} sm:col-span-2 py-1.5 text-xs tabular-metrics`}
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          value={stg.repeat ?? 1}
+                          onChange={(e) =>
+                            setRunStages((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, repeat: Number(e.target.value) } : x
+                              )
+                            )
+                          }
+                          title="Repeticiones (1 = continuo)"
+                          placeholder="×1"
+                          className={`${FIELD_INPUT_CLASS} sm:col-span-1 py-1.5 text-xs tabular-metrics text-center`}
+                        />
+                        <input
+                          value={stg.targetPace ?? ""}
+                          onChange={(e) =>
+                            setRunStages((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, targetPace: e.target.value } : x
+                              )
+                            )
+                          }
+                          placeholder="5:15 /km"
+                          className={`${FIELD_INPUT_CLASS} sm:col-span-2 py-1.5 text-xs tabular-metrics`}
+                        />
+                        <input
+                          value={stg.targetZone ?? ""}
+                          onChange={(e) =>
+                            setRunStages((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, targetZone: e.target.value } : x
+                              )
+                            )
+                          }
+                          placeholder="Zona"
+                          className={`${FIELD_INPUT_CLASS} sm:col-span-1 py-1.5 text-xs`}
+                        />
+                        <div className="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRunStages((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1.5 text-muted-foreground hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      {tl && (
+                        <div className="text-[11px] text-muted-foreground tabular-metrics flex flex-wrap gap-3">
+                          <span>
+                            Cambio: <strong>{formatOffsetClock(tl.startSec)} → {formatOffsetClock(tl.endSec)}</strong>
+                          </span>
+                          {tl.distanceKm > 0 && <span>{tl.distanceKm} km</span>}
+                          {(stg.repeat ?? 1) > 1 && (
+                            <span className="inline-flex items-center gap-1">
+                              Pausa (seg):
+                              <input
+                                type="number"
+                                min="0"
+                                value={stg.restSec ?? 90}
+                                onChange={(e) =>
+                                  setRunStages((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, restSec: Number(e.target.value) } : x
+                                    )
+                                  )
+                                }
+                                className="w-14 rounded border border-input bg-background px-1.5 py-0.5 text-[11px]"
+                              />
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div className="rounded-xl bg-brand-accent/10 border border-brand-accent/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs tabular-metrics">
+                  <span className="font-bold text-brand-accent">
+                    Total calculado: {stageSummary.totalDistanceKm} km ·{" "}
+                    {Math.round(stageSummary.totalDurationSec / 60)} min aprox.
+                  </span>
+                  <span className="text-muted-foreground">
+                    Los tiempos de cambio se calculan según el ritmo de cada etapa.
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Flat Clean Block Builder (No redundant Pre/Main/Post sections) */}
-      {type !== "rest" && (
+      {/* Flat Clean Block Builder (Only for Entrenamiento / Táctica, never Rest or Running) */}
+      {type !== "rest" && type !== "running" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">

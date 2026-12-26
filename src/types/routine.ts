@@ -61,6 +61,17 @@ export interface ActiveSessionLock {
   heartbeatAt: string;
 }
 
+export interface RunningStage {
+  id: string;
+  label: string;
+  mode: "distance" | "time";
+  value: number; // km if distance, min if time
+  repeat?: number; // e.g. 1 for continuous, 6 for 6x intervals
+  restSec?: number | null; // rest between repeats
+  targetPace?: string; // "5:15" (min/km)
+  targetZone?: string; // "Z2"
+}
+
 export interface RunningPlan {
   kind: string;
   targetDistanceKm?: number | null;
@@ -68,6 +79,7 @@ export interface RunningPlan {
   targetPace?: string;
   targetZone?: string;
   intervalsDetail?: string;
+  stages?: RunningStage[];
 }
 
 export interface ScheduledSessionDoc {

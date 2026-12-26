@@ -37,6 +37,11 @@ import { Button } from "@/components/ui/button";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import { parseGpxFile } from "@/lib/running/gpx";
+import {
+  computeRunningStagesTimeline,
+  formatOffsetClock,
+  formatWallClock,
+} from "@/lib/running/stages";
 import { formatPaceSecPerKm } from "@/types/running";
 import type { ExerciseDoc } from "@/types/exercise";
 import {
@@ -144,6 +149,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
   const [runDurMin, setRunDurMin] = useState("");
   const [runAvgHr, setRunAvgHr] = useState("");
   const [runElevM, setRunElevM] = useState("");
+  const [runStartTime, setRunStartTime] = useState("07:30");
 
   // Modals (video in full-routine view, exercise substitution)
   const [videoModalExercise, setVideoModalExercise] =
@@ -1025,6 +1031,75 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                   )}
                 </div>
               )}
+
+              {session.runningPlan?.stages &&
+                session.runningPlan.stages.length > 0 && (() => {
+                  const tl = computeRunningStagesTimeline(
+                    session.runningPlan!.stages!
+                  );
+                  return (
+                    <div className="rounded-xl border border-border bg-secondary/20 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                          Etapas y cambios de ritmo ({tl.totalDistanceKm} km ·{" "}
+                          {Math.round(tl.totalDurationSec / 60)} min)
+                        </span>
+                        <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span>Hora inicio:</span>
+                          <input
+                            type="time"
+                            value={runStartTime}
+                            onChange={(e) => setRunStartTime(e.target.value)}
+                            className="rounded border border-input bg-card px-2 py-0.5 text-xs text-foreground tabular-metrics"
+                          />
+                        </label>
+                      </div>
+                      <div className="divide-y divide-border text-xs">
+                        {tl.items.map((it) => {
+                          const wallStart = formatWallClock(
+                            runStartTime,
+                            it.startSec
+                          );
+                          const wallEnd = formatWallClock(
+                            runStartTime,
+                            it.endSec
+                          );
+                          const reps = Math.max(1, it.stage.repeat ?? 1);
+                          return (
+                            <div
+                              key={it.stage.id}
+                              className="py-2 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-bold">
+                                  {it.stage.label}
+                                </span>
+                                <span className="text-muted-foreground ml-2 tabular-metrics">
+                                  {reps > 1 ? `${reps} × ` : ""}
+                                  {it.stage.value}{" "}
+                                  {it.stage.mode === "distance" ? "km" : "min"}
+                                  {it.stage.targetPace
+                                    ? ` @ ${it.stage.targetPace}/km`
+                                    : ""}
+                                  {it.stage.targetZone
+                                    ? ` · ${it.stage.targetZone}`
+                                    : ""}
+                                </span>
+                              </div>
+                              <div className="tabular-metrics text-[11px] font-semibold text-brand-accent">
+                                {formatOffsetClock(it.startSec)} →{" "}
+                                {formatOffsetClock(it.endSec)}
+                                {wallStart && wallEnd
+                                  ? ` (${wallStart}–${wallEnd})`
+                                  : ""}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {entries.length === 0 && (
                 <Button
