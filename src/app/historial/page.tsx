@@ -10,10 +10,12 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
+import { ManualRunDrawer } from "@/components/running/ManualRunDrawer";
 import { Button } from "@/components/ui/button";
+import { ListCardSkeleton } from "@/components/ui/Skeletons";
 import { getSantiagoTodayIso } from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { ScheduledSessionDoc } from "@/types/routine";
@@ -48,6 +50,7 @@ export default function ClientHistoryPage() {
     {}
   );
   const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false);
 
   const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -197,11 +200,7 @@ export default function ClientHistoryPage() {
     <AppShell allowedRoles={["client"]}>
       <div className="space-y-6">
         <div className="border-b border-border pb-4">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-            Calendario de cumplimiento
-          </div>
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
             HISTORIAL
           </h1>
         </div>
@@ -279,13 +278,25 @@ export default function ClientHistoryPage() {
 
           {/* Selected Day Immutable Logs + Post-Notes + Missed Correction */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-              Detalle del día · {selectedDate || "—"}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                Detalle del día · {selectedDate || "—"}
+              </div>
+              {profile && selectedDate && (
+                <button
+                  type="button"
+                  onClick={() => setRunDrawerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold hover:border-brand-accent transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5 text-brand-accent" />
+                  Registrar corrida
+                </button>
+              )}
             </div>
 
             {loading ? (
-              <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-                Cargando historial...
+              <div className="rounded-2xl border border-border bg-card overflow-hidden">
+                <ListCardSkeleton rows={3} />
               </div>
             ) : selectedLogs.length === 0 &&
               selectedMissedSessions.length === 0 ? (
@@ -419,6 +430,15 @@ export default function ClientHistoryPage() {
           </div>
         </div>
       </div>
+
+      {profile && (
+        <ManualRunDrawer
+          open={runDrawerOpen}
+          onClose={() => setRunDrawerOpen(false)}
+          clientId={profile.uid}
+          defaultDate={selectedDate ?? undefined}
+        />
+      )}
     </AppShell>
   );
 }

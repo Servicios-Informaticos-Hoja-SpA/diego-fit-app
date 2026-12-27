@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
-import { Check, WifiOff } from "lucide-react";
+import { Check, Plus, WifiOff } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
+import { ManualRunDrawer } from "@/components/running/ManualRunDrawer";
 import { TodaySkeleton } from "@/components/ui/Skeletons";
 import {
   getSantiagoTodayIso,
@@ -29,6 +30,7 @@ export default function ClientTodayPage() {
   const [weekSessions, setWeekSessions] = useState<ScheduledSessionDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false);
 
   const currentWeekStart = useMemo(
     () => getWeekStartMonday(todayIso),
@@ -164,11 +166,23 @@ export default function ClientTodayPage() {
               {selectedDayInfo.label} {selectedDayInfo.dayNumber} · PROGRAMACIÓN
             </h1>
           </div>
-          <div className="text-xs font-semibold text-muted-foreground tabular-metrics">
-            Cumplimiento semanal:{" "}
-            <span className="text-brand-accent">
-              {completedWeekCount} / {totalTrainingWeekCount}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-xs font-semibold text-muted-foreground tabular-metrics">
+              Cumplimiento semanal:{" "}
+              <span className="text-brand-accent">
+                {completedWeekCount} / {totalTrainingWeekCount}
+              </span>
+            </div>
+            {profile && (
+              <button
+                type="button"
+                onClick={() => setRunDrawerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5 text-brand-accent" />
+                Registrar corrida
+              </button>
+            )}
           </div>
         </div>
 
@@ -532,6 +546,15 @@ export default function ClientTodayPage() {
           </div>
         )}
       </div>
+
+      {profile && (
+        <ManualRunDrawer
+          open={runDrawerOpen}
+          onClose={() => setRunDrawerOpen(false)}
+          clientId={profile.uid}
+          defaultDate={selectedDate}
+        />
+      )}
     </AppShell>
   );
 }
