@@ -15,6 +15,7 @@ import {
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
 import { ListCardSkeleton } from "@/components/ui/Skeletons";
+import { useToast } from "@/components/ui/ToastProvider";
 import {
   getSantiagoTodayIso,
   getWeekDays,
@@ -36,6 +37,7 @@ interface GeneratedCredentials {
 
 export default function CoachClientsPage() {
   const { profile, getIdToken } = useAuth();
+  const toast = useToast();
   const [data, setData] = useState<PaginatedUsersResponse | null>(null);
   const [weekSessionsByClient, setWeekSessionsByClient] = useState<
     Record<string, ScheduledSessionDoc[]>
@@ -54,7 +56,6 @@ export default function CoachClientsPage() {
     null
   );
   const [resettingUid, setResettingUid] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"pass" | "msg" | null>(null);
 
   // Form fields
@@ -293,6 +294,7 @@ export default function CoachClientsPage() {
 
         setShowCreate(false);
         setEditingClient(null);
+        toast.success("Datos del alumno actualizados.");
         triggerReload();
         return;
       }
@@ -360,7 +362,14 @@ export default function CoachClientsPage() {
       body: JSON.stringify({ active: !client.active }),
     });
     if (res.ok) {
+      toast.success(
+        client.active
+          ? `${client.firstName} desactivado.`
+          : `${client.firstName} reactivado.`
+      );
       triggerReload();
+    } else {
+      toast.error("No se pudo actualizar el estado del alumno.");
     }
   }
 
@@ -368,12 +377,11 @@ export default function CoachClientsPage() {
     client: UserDoc,
     mode: "temp_password" | "reset_link"
   ) {
-    setActionError(null);
     setResettingUid(client.uid);
     try {
       const token = await getIdToken();
       if (!token) {
-        setActionError("Sesión expirada. Volvé a iniciar sesión.");
+        toast.error("Sesión expirada. Volvé a iniciar sesión.");
         return;
       }
       const res = await fetch(`/api/admin/users/${client.uid}/reset-password`, {
@@ -386,7 +394,7 @@ export default function CoachClientsPage() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setActionError(
+        toast.error(
           payload.error || "No se pudo generar la nueva contraseña."
         );
         return;
@@ -402,7 +410,7 @@ export default function CoachClientsPage() {
         isNewClient: false,
       });
     } catch {
-      setActionError("Error de conexión al generar la nueva contraseña.");
+      toast.error("Error de conexión al generar la nueva contraseña.");
     } finally {
       setResettingUid(null);
     }
@@ -434,14 +442,9 @@ export default function CoachClientsPage() {
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              Gestión de usuarios
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              ALUMNOS
-            </h1>
-          </div>
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+            ALUMNOS
+          </h1>
           <Button
             onClick={openCreateDrawer}
             className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
@@ -449,19 +452,6 @@ export default function CoachClientsPage() {
             + Nuevo alumno
           </Button>
         </div>
-
-        {actionError && (
-          <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive flex items-center justify-between gap-2">
-            <span>{actionError}</span>
-            <button
-              type="button"
-              onClick={() => setActionError(null)}
-              className="underline shrink-0"
-            >
-              Cerrar
-            </button>
-          </div>
-        )}
 
         {/* One-time credentials modal (impossible to miss on mobile/desktop) */}
         {createdCreds && (
@@ -830,6 +820,7 @@ export default function CoachClientsPage() {
             type="search"
             value={search}
             onChange={(e) => {
+              setLoading(true);
               setPage(1);
               setSearch(e.target.value);
             }}
@@ -843,6 +834,8 @@ export default function CoachClientsPage() {
                 variant={status === s ? "default" : "outline"}
                 size="sm"
                 onClick={() => {
+                  if (status === s) return;
+                  setLoading(true);
                   setPage(1);
                   setStatus(s);
                 }}
@@ -881,8 +874,24 @@ export default function CoachClientsPage() {
                   key={client.uid}
                   className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                    <Link
+                      href={`/coach/alumnos/${client.uid}`}
+                      className="w-10 h-10 rounded-full bg-primary/15 border border-primary/30 text-primary flex items-center justify-center font-display font-bold text-xs uppercase shrink-0 overflow-hidden mt-0.5"
+                    >
+                      {client.photoUrl ? (
+                        <img
+                          src={client.photoUrl}
+                          alt={`${client.firstName} ${client.lastName}`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        `${client.firstName?.[0] ?? ""}${client.lastName?.[0] ?? ""}` ||
+                        "AL"
+                      )}
+                    </Link>
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
                       <Link
                         href={`/coach/alumnos/${client.uid}`}
                         className="text-sm font-semibold hover:text-brand-accent transition-colors"
@@ -935,6 +944,7 @@ export default function CoachClientsPage() {
                         </span>
                       )}
                     </div>
+                    </div>
                   </div>
 
                   <div
@@ -948,11 +958,7 @@ export default function CoachClientsPage() {
                       href={`/coach/alumnos/${client.uid}`}
                       className="inline-flex h-9 w-full items-center justify-center rounded-lg bg-brand-accent text-brand-accent-fg px-2.5 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-center"
                     >
-                      {client.readOnly
-                        ? "Ver ficha"
-                        : clientWeek.length === 0
-                        ? "+ Rutina"
-                        : "Planificar"}
+                      {client.readOnly ? "Ver ficha" : "Planificar"}
                     </Link>
 
                     {!client.readOnly && (
@@ -1006,16 +1012,22 @@ export default function CoachClientsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
+                disabled={page <= 1 || loading}
+                onClick={() => {
+                  setLoading(true);
+                  setPage((p) => p - 1);
+                }}
               >
                 Anterior
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page >= data.totalPages}
-                onClick={() => setPage((p) => p + 1)}
+                disabled={page >= data.totalPages || loading}
+                onClick={() => {
+                  setLoading(true);
+                  setPage((p) => p + 1);
+                }}
               >
                 Siguiente
               </Button>
