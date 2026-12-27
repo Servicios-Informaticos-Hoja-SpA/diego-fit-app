@@ -502,7 +502,7 @@ export default function CoachTemplatesPage() {
           </div>
 
           {!editorMode && (
-            <div className="grid grid-cols-3 gap-2">
+            <div data-tour="template-create-btns" className="grid grid-cols-3 gap-2">
               {(
                 [
                   ["block", "Bloque"],

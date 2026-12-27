@@ -195,6 +195,7 @@ export default function CoachTacticalBoardsPage() {
           {!isEditing && !freeMode && (
             <div className="flex flex-wrap gap-2">
               <Button
+                data-tour="free-board-btn"
                 variant="outline"
                 onClick={() => {
                   setEditingBoardId(null);
@@ -210,6 +211,7 @@ export default function CoachTacticalBoardsPage() {
                 Pizarra libre (en cancha)
               </Button>
               <Button
+                data-tour="new-board-btn"
                 onClick={startNewBoard}
                 className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
               >
