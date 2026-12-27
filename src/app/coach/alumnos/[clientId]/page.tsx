@@ -36,6 +36,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { SimpleLineChart } from "@/components/charts/SimpleLineChart";
 import { AppShell } from "@/components/layout/AppShell";
 import { BrandMediaPlaceholder } from "@/components/media/YouTubeFacade";
+import { SharedNotesConversation } from "@/components/notes/SharedNotesConversation";
 import { SessionEditor } from "@/components/planner/SessionEditor";
 import {
   TemplateSearchPicker,
@@ -49,6 +50,7 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from "@/components/ui/FormDrawer";
+import { WeekPlannerSkeleton } from "@/components/ui/Skeletons";
 import { useToast } from "@/components/ui/ToastProvider";
 import {
   addDaysIso,
@@ -175,7 +177,6 @@ function CoachClientPlannerContent() {
   const [tacticalBoards, setTacticalBoards] = useState<TacticalBoardDoc[]>([]);
   const [templates, setTemplates] = useState<TemplateDoc[]>([]);
   const [privateNotes, setPrivateNotes] = useState<NoteEntry[]>([]);
-  const [sharedNotes, setSharedNotes] = useState<NoteEntry[]>([]);
   const [bodyMetrics, setBodyMetrics] = useState<BodyMetricDoc[]>([]);
 
   const [activeTab, setActiveTab] = useState<
@@ -226,7 +227,6 @@ function CoachClientPlannerContent() {
 
   // Notes inputs
   const [newPrivateNote, setNewPrivateNote] = useState("");
-  const [newSharedNote, setNewSharedNote] = useState("");
 
   const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -280,7 +280,6 @@ function CoachClientPlannerContent() {
           boardsSnap,
           tplSnap,
           privSnap,
-          sharedSnap,
           metricsSnap,
         ] = await Promise.all([
           getDocs(
@@ -308,7 +307,6 @@ function CoachClientPlannerContent() {
             )
           ),
           getDocs(collection(db, "users", clientId, "privateCoachNotes")),
-          getDocs(collection(db, "users", clientId, "sharedNotes")),
           getDocs(collection(db, "users", clientId, "bodyMetrics")),
         ]);
 
@@ -334,11 +332,6 @@ function CoachClientPlannerContent() {
           );
           setPrivateNotes(
             privSnap.docs
-              .map((d) => ({ ...(d.data() as NoteEntry), id: d.id }))
-              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-          );
-          setSharedNotes(
-            sharedSnap.docs
               .map((d) => ({ ...(d.data() as NoteEntry), id: d.id }))
               .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
           );
@@ -541,6 +534,7 @@ function CoachClientPlannerContent() {
         estimatedMinutes: raw.estimatedMinutes ?? null,
         focusTags: raw.focusTags ?? [],
         coachNotes: raw.coachNotes ?? "",
+        runningPlan: (raw as Partial<ScheduledSessionDoc>).runningPlan ?? null,
         sourceTemplateId: tpl.id,
         phases,
         status: "scheduled",
@@ -668,6 +662,7 @@ function CoachClientPlannerContent() {
           estimatedMinutes: s.estimatedMinutes ?? null,
           focusTags: s.focusTags,
           coachNotes: s.coachNotes ?? "",
+          runningPlan: s.runningPlan ?? null,
           phases: s.phases,
         };
       });
@@ -683,7 +678,7 @@ function CoachClientPlannerContent() {
   }
 
   async function handleApplyWeekTemplate(tplId: string) {
-    const tpl = weekTemplates.find((w) => w.id === tplId);
+    const tpl = templates.find((w) => w.kind === "week" && w.id === tplId);
     if (!tpl || !profile || isReadOnly) return;
     const rawPayload = tpl.payload as
       | { sessions?: Array<Record<string, unknown>> }
@@ -717,6 +712,7 @@ function CoachClientPlannerContent() {
               estimatedMinutes: item.estimatedMinutes ?? null,
               focusTags: item.focusTags ?? [],
               coachNotes: item.coachNotes ?? "",
+              runningPlan: item.runningPlan ?? null,
               sourceTemplateId: tpl.id,
               phases: item.phases ?? [],
               status: "scheduled",
@@ -750,25 +746,6 @@ function CoachClientPlannerContent() {
       }
     );
     setNewPrivateNote("");
-    triggerReload();
-  }
-
-  async function handleAddSharedNote(e: React.FormEvent) {
-    e.preventDefault();
-    if (!profile || isReadOnly || !newSharedNote.trim()) return;
-    const nowIso = new Date().toISOString();
-    await addDoc(
-      collection(getFirebaseDb(), "users", clientId, "sharedNotes"),
-      {
-        authorId: profile.uid,
-        authorRole: profile.role,
-        scope: "general",
-        content: newSharedNote.trim(),
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      }
-    );
-    setNewSharedNote("");
     triggerReload();
   }
 
@@ -890,44 +867,37 @@ function CoachClientPlannerContent() {
     [allClientSessions, selectedHistoryDate]
   );
 
-  const blockTemplates = useMemo(
-    () => templates.filter((t) => t.kind === "block"),
-    [templates]
-  );
-  const routineTemplates = useMemo(
-    () => templates.filter((t) => t.kind === "routine"),
-    [templates]
-  );
-  const weekTemplates = useMemo(
-    () => templates.filter((t) => t.kind === "week"),
-    [templates]
-  );
+  const blockTemplates = templates.filter((t) => t.kind === "block");
+  const routineTemplates = templates.filter((t) => t.kind === "routine");
 
   const weekTemplateOptions = useMemo<SearchableTemplateOption[]>(() => {
-    return weekTemplates.map((w) => {
-      const rawPayload = w.payload as
-        | { sessions?: Array<Record<string, unknown>> }
-        | Array<Record<string, unknown>>;
-      const items = Array.isArray(rawPayload)
-        ? rawPayload
-        : rawPayload?.sessions ?? [];
-      return {
-        id: w.id,
-        name: w.name,
-        meta: `${items.length} sesión(es) en la semana`,
-      };
-    });
-  }, [weekTemplates]);
+    return templates
+      .filter((t) => t.kind === "week")
+      .map((w) => {
+        const rawPayload = w.payload as
+          | { sessions?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>;
+        const items = Array.isArray(rawPayload)
+          ? rawPayload
+          : rawPayload?.sessions ?? [];
+        return {
+          id: w.id,
+          name: w.name,
+          meta: `${items.length} sesión(es) en la semana`,
+        };
+      });
+  }, [templates]);
 
   const filteredAssignRoutines = useMemo(() => {
     const q = assignSearch.trim().toLowerCase();
-    if (!q) return routineTemplates;
-    return routineTemplates.filter((tpl) => {
+    const routines = templates.filter((t) => t.kind === "routine");
+    if (!q) return routines;
+    return routines.filter((tpl) => {
       const raw = (tpl.payload ?? {}) as Partial<ScheduledSessionDoc>;
       const hay = `${tpl.name} ${raw.title ?? ""} ${(raw.focusTags ?? []).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [routineTemplates, assignSearch]);
+  }, [templates, assignSearch]);
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
@@ -1193,9 +1163,7 @@ function CoachClientPlannerContent() {
                 </div>
 
                 {loading ? (
-                  <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-                    Cargando planificación...
-                  </div>
+                  <WeekPlannerSkeleton />
                 ) : calendarView === "week" ? (
                   /* 7-DAY WEEKLY VIEW (spacious responsive cards) */
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -2258,53 +2226,28 @@ function CoachClientPlannerContent() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-brand-accent">
-                  Visible para el alumno
-                </div>
-                <h2 className="font-display text-2xl font-extrabold uppercase mt-0.5">
-                  NOTAS COMPARTIDAS
-                </h2>
-              </div>
-
-              {!isReadOnly && (
-                <form onSubmit={handleAddSharedNote} className="space-y-2">
-                  <textarea
-                    rows={2}
-                    value={newSharedNote}
-                    onChange={(e) => setNewSharedNote(e.target.value)}
-                    placeholder="Indicaciones generales para el alumno..."
-                    className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    className="rounded-full text-xs font-bold uppercase"
-                  >
-                    Publicar nota al alumno
-                  </Button>
-                </form>
-              )}
-
-              <div className="divide-y divide-border">
-                {sharedNotes.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-3">
-                    Sin notas compartidas todavía.
-                  </p>
-                ) : (
-                  sharedNotes.map((n) => (
-                    <div key={n.id} className="py-3 space-y-1">
-                      <p className="text-sm leading-relaxed">{n.content}</p>
-                      <div className="text-xs text-muted-foreground tabular-metrics">
-                        {n.authorRole === "client" ? "Alumno" : "Entrenador"} ·{" "}
-                        {new Date(n.createdAt).toLocaleString("es-CL")}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <SharedNotesConversation
+              clientId={clientId}
+              readOnly={isReadOnly}
+              clientInfo={{
+                name: client
+                  ? `${client.firstName} ${client.lastName}`.trim()
+                  : "Alumno",
+                photoUrl: client?.photoUrl ?? null,
+              }}
+              coachInfo={{
+                name: isReadOnly
+                  ? ownerCoachName || "Entrenador"
+                  : profile
+                  ? `${profile.firstName} ${profile.lastName}`.trim()
+                  : "Entrenador",
+                photoUrl: isReadOnly ? null : profile?.photoUrl ?? null,
+              }}
+              title="CONVERSACIÓN CON EL ALUMNO"
+              subtitle="Visible para ambos · Podés enviar enlaces"
+              emptyText="Sin mensajes todavía. Escribí acá para responder consultas o dejar indicaciones al alumno."
+              placeholder="Escribí una indicación o respuesta..."
+            />
           </div>
         )}
 

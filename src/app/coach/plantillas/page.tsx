@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   collection,
   deleteDoc,
@@ -11,17 +11,24 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
-import { CalendarPlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarPlus, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionEditor } from "@/components/planner/SessionEditor";
+import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
 import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
   FormDrawer,
 } from "@/components/ui/FormDrawer";
-import { addDaysIso, getSantiagoTodayIso, getWeekStartMonday } from "@/lib/date/santiago";
+import { ListCardSkeleton } from "@/components/ui/Skeletons";
+import { useToast } from "@/components/ui/ToastProvider";
+import {
+  addDaysIso,
+  getSantiagoTodayIso,
+  getWeekStartMonday,
+} from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { ExerciseDoc } from "@/types/exercise";
 import type {
@@ -36,7 +43,17 @@ import type { TacticalBoardDoc } from "@/types/tactical";
 
 type EditorMode = "block" | "routine" | "week";
 
-const DAY_NAMES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+const DAY_NAMES = [
+  "Lunes",
+  "Martes",
+  "Miércoles",
+  "Jueves",
+  "Viernes",
+  "Sábado",
+  "Domingo",
+];
+
+const PAGE_SIZE_OPTIONS = [5, 10] as const;
 
 interface WeekItem {
   type: SessionType;
@@ -49,6 +66,8 @@ interface WeekItem {
 
 interface ClientOption {
   uid: string;
+  firstName?: string;
+  lastName?: string;
   displayName?: string;
   email?: string;
 }
@@ -60,12 +79,23 @@ const KIND_LABELS: Record<TemplateKind, string> = {
   week: "Semanas",
 };
 
+function formatClientLabel(c: ClientOption): string {
+  const full = `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim();
+  return full || c.displayName || c.email || "Alumno";
+}
+
 export default function CoachTemplatesPage() {
   const { profile, getIdToken } = useAuth();
+  const toast = useToast();
   const [templates, setTemplates] = useState<TemplateDoc[]>([]);
   const [exercises, setExercises] = useState<ExerciseDoc[]>([]);
   const [tacticalBoards, setTacticalBoards] = useState<TacticalBoardDoc[]>([]);
-  const [filter, setFilter] = useState<"all" | TemplateKind>("all");
+  const [filter, setFilter] = useState<"all" | "block" | "routine" | "week">(
+    "all"
+  );
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<5 | 10>(5);
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -84,7 +114,6 @@ export default function CoachTemplatesPage() {
   const [editingTemplate, setEditingTemplate] = useState<TemplateDoc | null>(
     null
   );
-  const [notice, setNotice] = useState<string | null>(null);
 
   const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -222,7 +251,7 @@ export default function CoachTemplatesPage() {
       editingTemplate?.id
     );
     closeEditor();
-    setNotice(`Plantilla de rutina "${draft.title}" guardada correctamente.`);
+    toast.success(`Plantilla de rutina "${draft.title}" guardada.`);
   }
 
   function closeEditor() {
@@ -275,7 +304,7 @@ export default function CoachTemplatesPage() {
       editingTemplate?.id
     );
     closeEditor();
-    setNotice(`Bloque "${draft.title}" guardado.`);
+    toast.success(`Bloque "${draft.title}" guardado.`);
   }
 
   async function handleSaveWeekTemplate() {
@@ -285,15 +314,18 @@ export default function CoachTemplatesPage() {
       .map((d, dayOffset) => (d ? { dayOffset, ...d } : null))
       .filter(Boolean);
     if (sessions.length === 0) return;
-    // Wrapped in a map to satisfy firestore.rules (`payload is map`)
-    await saveTemplateDoc(
-      "week",
-      name,
-      { sessions } as unknown as Record<string, unknown>,
-      editingTemplate?.id
-    );
-    closeEditor();
-    setNotice(`Semana "${name}" guardada.`);
+    try {
+      await saveTemplateDoc(
+        "week",
+        name,
+        { sessions } as unknown as Record<string, unknown>,
+        editingTemplate?.id
+      );
+      closeEditor();
+      toast.success(`Semana "${name}" guardada.`);
+    } catch {
+      toast.error("No se pudo guardar la plantilla de semana.");
+    }
   }
 
   async function openAssign(tpl: TemplateDoc) {
@@ -328,8 +360,15 @@ export default function CoachTemplatesPage() {
         )
       );
       list = snap.docs
-        .map((d) => ({ ...(d.data() as ClientOption & { role?: string; active?: boolean }), uid: d.id }))
-        .filter((u) => (u as { role?: string }).role === "client" && (u as { active?: boolean }).active !== false);
+        .map((d) => ({
+          ...(d.data() as ClientOption & { role?: string; active?: boolean }),
+          uid: d.id,
+        }))
+        .filter(
+          (u) =>
+            (u as { role?: string }).role === "client" &&
+            (u as { active?: boolean }).active !== false
+        );
     }
     setClients(list);
   }
@@ -342,7 +381,11 @@ export default function CoachTemplatesPage() {
       const db = getFirebaseDb();
       const nowIso = new Date().toISOString();
       const batch = writeBatch(db);
-      const make = (item: Record<string, unknown>, date: string, order: number) => {
+      const make = (
+        item: Record<string, unknown>,
+        date: string,
+        order: number
+      ) => {
         const ref = doc(collection(db, "scheduledSessions"));
         batch.set(
           ref,
@@ -359,6 +402,7 @@ export default function CoachTemplatesPage() {
               estimatedMinutes: item.estimatedMinutes ?? null,
               focusTags: item.focusTags ?? [],
               coachNotes: item.coachNotes ?? "",
+              runningPlan: item.runningPlan ?? null,
               sourceTemplateId: assigning.id,
               phases: item.phases ?? [],
               status: "scheduled",
@@ -382,62 +426,90 @@ export default function CoachTemplatesPage() {
       }
       await batch.commit();
       const who = clients.find((c) => c.uid === assignClientId);
-      setNotice(
-        `"${assigning.name}" asignada a ${who?.displayName || who?.email || "alumno"}.`
+      toast.success(
+        `"${assigning.name}" asignada a ${who ? formatClientLabel(who) : "alumno"}.`
       );
       setAssigning(null);
     } catch {
       setAssignError("No se pudo asignar. Intentá nuevamente.");
+      toast.error("No se pudo asignar la plantilla.");
     } finally {
       setAssignBusy(false);
     }
   }
 
-  async function handleDelete(id: string) {
-    await deleteDoc(doc(getFirebaseDb(), "templates", id));
-    triggerReload();
+  async function handleDelete(tpl: TemplateDoc) {
+    try {
+      await deleteDoc(doc(getFirebaseDb(), "templates", tpl.id));
+      toast.info(`Plantilla "${tpl.name}" eliminada.`);
+      triggerReload();
+    } catch {
+      toast.error("No se pudo eliminar la plantilla.");
+    }
   }
 
-  const blockTemplates = templates.filter((t) => t.kind === "block");
-  const routineTemplates = templates.filter((t) => t.kind === "routine");
-  const visible =
-    filter === "all"
-      ? templates
-      : templates.filter((t) => t.kind === filter);
+  const blockTemplates = useMemo(
+    () => templates.filter((t) => t.kind === "block"),
+    [templates]
+  );
+  const routineTemplates = useMemo(
+    () => templates.filter((t) => t.kind === "routine"),
+    [templates]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return templates.filter((t) => {
+      if (filter !== "all" && t.kind !== filter) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        (t.description ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [templates, filter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginated = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Reutilización total · Copias independientes por alumno
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              PLANTILLAS REUTILIZABLES
+          <div className="space-y-2">
+            {editorMode && (
+              <BackButton label="Volver a plantillas" onClick={closeEditor} />
+            )}
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+              {editorMode === "block"
+                ? editingTemplate
+                  ? "EDITAR BLOQUE"
+                  : "NUEVO BLOQUE"
+                : editorMode === "routine"
+                ? editingTemplate
+                  ? "EDITAR RUTINA"
+                  : "NUEVA RUTINA"
+                : editorMode === "week"
+                ? editingTemplate
+                  ? "EDITAR SEMANA"
+                  : "NUEVA SEMANA"
+                : "PLANTILLAS"}
             </h1>
-            <p className="text-xs text-muted-foreground mt-1">
-              Creá y editá plantillas de rutinas o bloques directamente acá, o
-              guardá semanas completas desde el planificador de un alumno.
-            </p>
           </div>
 
-          {editorMode ? (
-            <Button
-              variant="outline"
-              onClick={closeEditor}
-              className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
-            >
-              Volver a plantillas
-            </Button>
-          ) : (
+          {!editorMode && (
             <div className="grid grid-cols-3 gap-2">
-              {([
-                ["block", "Bloque"],
-                ["routine", "Rutina"],
-                ["week", "Semana"],
-              ] as const).map(([m, label]) => (
+              {(
+                [
+                  ["block", "Bloque"],
+                  ["routine", "Rutina"],
+                  ["week", "Semana"],
+                ] as const
+              ).map(([m, label]) => (
                 <Button
                   key={m}
                   onClick={() => startNew(m)}
@@ -450,19 +522,6 @@ export default function CoachTemplatesPage() {
             </div>
           )}
         </div>
-
-        {notice && (
-          <div className="flex items-center justify-between border-l-2 border-brand-accent bg-card px-4 py-2.5 text-xs">
-            <span>{notice}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="text-muted-foreground"
-            >
-              Cerrar
-            </button>
-          </div>
-        )}
 
         {editorMode === "week" ? (
           <div className="space-y-4">
@@ -515,7 +574,9 @@ export default function CoachTemplatesPage() {
                             } else if (v === "__none") {
                               next[i] = null;
                             } else {
-                              const tpl = routineTemplates.find((r) => r.id === v);
+                              const tpl = routineTemplates.find(
+                                (r) => r.id === v
+                              );
                               if (tpl) {
                                 const p = JSON.parse(
                                   JSON.stringify(tpl.payload)
@@ -535,7 +596,9 @@ export default function CoachTemplatesPage() {
                         }}
                         className={`${FIELD_INPUT_CLASS} py-2 text-xs`}
                       >
-                        <option value="">{item ? "Cambiar..." : "Elegir rutina..."}</option>
+                        <option value="">
+                          {item ? "Cambiar..." : "Elegir rutina..."}
+                        </option>
                         {routineTemplates.map((r) => (
                           <option key={r.id} value={r.id}>
                             {r.name}
@@ -551,11 +614,16 @@ export default function CoachTemplatesPage() {
             </div>
             {routineTemplates.length === 0 && (
               <p className="text-xs text-muted-foreground">
-                Primero creá plantillas de <strong>Rutina</strong> para poder armarlas en una semana.
+                Primero creá plantillas de <strong>Rutina</strong> para poder
+                armarlas en una semana.
               </p>
             )}
             <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
-              <Button variant="outline" onClick={closeEditor} className="rounded-full h-10 px-5 text-xs">
+              <Button
+                variant="outline"
+                onClick={closeEditor}
+                className="rounded-full h-10 px-5 text-xs"
+              >
                 Cancelar
               </Button>
               <Button
@@ -619,50 +687,68 @@ export default function CoachTemplatesPage() {
           />
         ) : (
           <>
-            <div className="flex flex-wrap gap-1.5">
-              {(["all", "block", "routine", "week"] as const).map(
-                (k) => (
+            {/* Search & Kind Filters */}
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Buscar plantilla por nombre..."
+                  className="w-full rounded-xl border border-input bg-card pl-10 pr-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 shrink-0">
+                {(["all", "block", "routine", "week"] as const).map((k) => (
                   <Button
                     key={k}
                     size="sm"
                     variant={filter === k ? "default" : "outline"}
-                    onClick={() => setFilter(k)}
-                    className="text-xs"
+                    onClick={() => {
+                      setFilter(k);
+                      setPage(1);
+                    }}
+                    className="h-9 rounded-lg text-xs px-3"
                   >
                     {k === "all" ? "Todas" : KIND_LABELS[k]}
                   </Button>
-                )
-              )}
+                ))}
+              </div>
             </div>
 
             <div className="rounded-2xl border border-border bg-card overflow-hidden">
               {loading ? (
-                <div className="p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-                  Cargando plantillas...
-                </div>
-              ) : visible.length === 0 ? (
+                <ListCardSkeleton rows={pageSize} />
+              ) : paginated.length === 0 ? (
                 <div className="p-8 text-center text-sm text-muted-foreground">
-                  Todavía no guardaste plantillas de este tipo. Usá los botones{" "}
-                  <strong>Bloque</strong>, <strong>Rutina</strong> o{" "}
-                  <strong>Semana</strong> arriba para crear la primera.
+                  {search.trim()
+                    ? `No se encontraron plantillas que coincidan con "${search.trim()}".`
+                    : "Todavía no guardaste plantillas de este tipo. Usá los botones Bloque, Rutina o Semana arriba para crear la primera."}
                 </div>
               ) : (
                 <div className="divide-y divide-border">
-                  {visible.map((tpl) => (
+                  {paginated.map((tpl) => (
                     <div
                       key={tpl.id}
-                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                     >
-                      <div>
-                        <div className="text-xs uppercase tracking-wider text-brand-accent font-semibold">
-                          {KIND_LABELS[tpl.kind]}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider">
+                          <span className="text-brand-accent font-semibold">
+                            {KIND_LABELS[tpl.kind]}
+                          </span>
+                          <span className="text-muted-foreground tabular-metrics">
+                            · Actualizada{" "}
+                            {new Date(tpl.updatedAt).toLocaleDateString("es-CL")}
+                          </span>
                         </div>
-                        <div className="text-sm font-bold mt-0.5">
+                        <div className="text-sm font-bold mt-0.5 truncate">
                           {tpl.name}
-                        </div>
-                        <div className="text-xs text-muted-foreground tabular-metrics mt-0.5">
-                          Actualizada:{" "}
-                          {new Date(tpl.updatedAt).toLocaleDateString("es-CL")}
                         </div>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5 shrink-0">
@@ -690,7 +776,7 @@ export default function CoachTemplatesPage() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => handleDelete(tpl.id)}
+                          onClick={() => handleDelete(tpl)}
                           className="text-xs gap-1 text-muted-foreground hover:text-destructive"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -702,6 +788,60 @@ export default function CoachTemplatesPage() {
                 </div>
               )}
             </div>
+
+            {/* Pagination Controls */}
+            {filtered.length > 5 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="tabular-metrics">
+                    Página {safePage} de {totalPages} ({filtered.length}{" "}
+                    plantillas)
+                  </span>
+                  <div className="inline-flex items-center gap-1.5">
+                    <span>Mostrar:</span>
+                    <div className="inline-flex rounded-lg border border-border bg-card p-0.5">
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <button
+                          key={size}
+                          type="button"
+                          onClick={() => {
+                            setPageSize(size);
+                            setPage(1);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-xs font-semibold tabular-metrics transition-colors ${
+                            pageSize === size
+                              ? "bg-brand-accent text-brand-accent-fg"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {size}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                {totalPages > 1 && (
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      Anterior
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    >
+                      Siguiente
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -714,7 +854,11 @@ export default function CoachTemplatesPage() {
         subtitle={assigning?.name}
         footer={
           <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
-            <Button variant="outline" onClick={() => setAssigning(null)} className="rounded-full h-10 px-5 text-xs">
+            <Button
+              variant="outline"
+              onClick={() => setAssigning(null)}
+              className="rounded-full h-10 px-5 text-xs"
+            >
               Cancelar
             </Button>
             <Button
@@ -738,14 +882,16 @@ export default function CoachTemplatesPage() {
               <option value="">Seleccionar alumno...</option>
               {clients.map((c) => (
                 <option key={c.uid} value={c.uid}>
-                  {c.displayName || c.email}
+                  {formatClientLabel(c)}
                 </option>
               ))}
             </select>
           </div>
           <div>
             <label className={FIELD_LABEL_CLASS}>
-              {assigning?.kind === "week" ? "Semana que comienza (se ajusta al lunes) *" : "Fecha *"}
+              {assigning?.kind === "week"
+                ? "Semana que comienza (se ajusta al lunes) *"
+                : "Fecha *"}
             </label>
             <input
               type="date"

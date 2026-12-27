@@ -70,7 +70,7 @@ rules_version = '2';
 //   - Assigned sessions per calendar date; clients may only update status, activeLock, updatedAt.
 //   - Fields: id?, coachId (immutable), clientId (immutable), date (YYYY-MM-DD), weekStartDate (YYYY-MM-DD),
 //             order (0..100), type ('training'|'tactical'|'running'|'rest'), title (1..160), estimatedMinutes?,
-//             focusTags?, coverImageUrl?, coachNotes?, sourceTemplateId?, phases (<= 10),
+//             focusTags?, coverImageUrl?, coachNotes?, runningPlan?, sourceTemplateId?, phases (<= 10),
 //             status ('scheduled'|'in_progress'|'completed'|'missed'), activeLock?, createdAt (immutable), updatedAt
 //
 // Collection: workoutLogs/{logId}
@@ -515,12 +515,30 @@ service cloud.firestore {
       );
     }
 
+    function isValidRunningPlan(plan) {
+      return plan == null || (
+        plan is map
+        && hasOnlyAllowedFields(plan, [
+          'kind', 'targetDistanceKm', 'targetDurationMin', 'targetPace',
+          'targetZone', 'intervalsDetail', 'stages'
+        ])
+        && hasRequiredFields(plan, ['kind'])
+        && plan.kind is string && plan.kind.size() <= 80
+        && isValidNullableNumberRange(plan, 'targetDistanceKm', 0, 1000)
+        && isValidNullableNumberRange(plan, 'targetDurationMin', 0, 1440)
+        && isValidNullableString(plan, 'targetPace', 30)
+        && isValidNullableString(plan, 'targetZone', 80)
+        && isValidNullableString(plan, 'intervalsDetail', 500)
+        && (!('stages' in plan) || plan.stages == null || (plan.stages is list && plan.stages.size() <= 30))
+      );
+    }
+
     function isValidScheduledSession(data) {
       return hasOnlyAllowedFields(data, [
           'id', 'coachId', 'clientId', 'date', 'weekStartDate', 'order',
           'type', 'title', 'estimatedMinutes', 'focusTags', 'coverImageUrl',
-          'coachNotes', 'sourceTemplateId', 'phases', 'status', 'activeLock',
-          'createdAt', 'updatedAt'
+          'coachNotes', 'runningPlan', 'sourceTemplateId', 'phases', 'status',
+          'activeLock', 'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(data, [
           'coachId', 'clientId', 'date', 'weekStartDate', 'order',
@@ -538,6 +556,7 @@ service cloud.firestore {
         && isValidOptionalList(data, 'focusTags', 20)
         && isValidNullableUrl(data, 'coverImageUrl', 1000)
         && isValidNullableString(data, 'coachNotes', 3000)
+        && (!('runningPlan' in data) || isValidRunningPlan(data.runningPlan))
         && isValidNullableString(data, 'sourceTemplateId', 128)
         && data.phases is list && data.phases.size() <= 10
         && data.status in ['scheduled', 'in_progress', 'completed', 'missed']
