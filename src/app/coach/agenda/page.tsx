@@ -567,18 +567,12 @@ export default function CoachAgendaPage() {
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
-      <div className="space-y-6">
+      <div className="space-y-4">
         {/* Header + View Switch + Filters */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-border pb-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Calendario interactivo · Sesiones y pendientes
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              AGENDA DEL ENTRENADOR
-            </h1>
-          </div>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-border pb-3">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight">
+            AGENDA DEL ENTRENADOR
+          </h1>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -734,292 +728,266 @@ export default function CoachAgendaPage() {
             </div>
           )}
 
-        {/* FULL-WIDTH INTERACTIVE CALENDAR */}
-        {viewMode === "month" ? (
-          <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setMonthCursor((p) => {
-                    const dt = new Date(Date.UTC(p.year, p.month - 1, 1));
-                    return {
-                      year: dt.getUTCFullYear(),
-                      month: dt.getUTCMonth(),
-                    };
-                  })
-                }
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-extrabold uppercase tracking-wider">
-                  {monthLabel}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setMonthCursor({
-                      year: Number(todayIso.slice(0, 4)),
-                      month: Number(todayIso.slice(5, 7)) - 1,
-                    });
-                    selectDayInline(todayIso);
-                  }}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  Hoy
-                </Button>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setMonthCursor((p) => {
-                    const dt = new Date(Date.UTC(p.year, p.month + 1, 1));
-                    return {
-                      year: dt.getUTCFullYear(),
-                      month: dt.getUTCMonth(),
-                    };
-                  })
-                }
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase text-muted-foreground">
-              {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => (
-                <div key={d} className="py-1">
-                  {d}
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-              {monthCells.map((cell, idx) => {
-                if (!cell.dateIso) {
-                  return <div key={`empty_${idx}`} className="h-20 sm:h-24" />;
-                }
-                const list = (sessionsByDate.get(cell.dateIso) ?? []).filter(
-                  (s) => s.type !== "rest"
-                );
-                const dayTodos = (todosByDate.get(cell.dateIso) ?? []).filter(
-                  (t) => !t.completed
-                );
-                const isSel = selectedDay === cell.dateIso;
-                const isToday = todayIso === cell.dateIso;
-                const uniqueClients = Array.from(
-                  new Set(list.map((s) => s.clientId))
-                );
-                return (
-                  <button
-                    key={cell.dateIso}
-                    type="button"
-                    onClick={() => selectDayInline(cell.dateIso!)}
-                    className={`h-20 sm:h-24 rounded-xl border p-2 flex flex-col justify-between text-left transition-all ${
-                      isSel
-                        ? "border-brand-accent bg-brand-accent/10 ring-1 ring-brand-accent"
-                        : isToday
-                        ? "border-foreground/50 bg-secondary/20"
-                        : "border-border hover:border-foreground/30 hover:bg-secondary/15"
-                    }`}
+        {/* CALENDAR + INTEGRATED DAY WORKSPACE (Side-by-side on desktop -> No page scroll) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-7">
+            {viewMode === "month" ? (
+              <div className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setMonthCursor((p) => {
+                        const dt = new Date(Date.UTC(p.year, p.month - 1, 1));
+                        return {
+                          year: dt.getUTCFullYear(),
+                          month: dt.getUTCMonth(),
+                        };
+                      })
+                    }
+                    className="h-8 px-2.5"
                   >
-                    <div className="flex items-center justify-between w-full">
-                      <span
-                        className={`text-xs font-bold tabular-metrics ${
-                          isToday ? "text-brand-accent" : ""
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-sm font-extrabold uppercase tracking-wider">
+                      {monthLabel}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setMonthCursor({
+                          year: Number(todayIso.slice(0, 4)),
+                          month: Number(todayIso.slice(5, 7)) - 1,
+                        });
+                        selectDayInline(todayIso);
+                      }}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Hoy
+                    </Button>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setMonthCursor((p) => {
+                        const dt = new Date(Date.UTC(p.year, p.month + 1, 1));
+                        return {
+                          year: dt.getUTCFullYear(),
+                          month: dt.getUTCMonth(),
+                        };
+                      })
+                    }
+                    className="h-8 px-2.5"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-muted-foreground">
+                  {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => (
+                    <div key={d} className="py-0.5">
+                      {d}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-1.5">
+                  {monthCells.map((cell, idx) => {
+                    if (!cell.dateIso) {
+                      return <div key={`empty_${idx}`} className="h-14 sm:h-16" />;
+                    }
+                    const list = (sessionsByDate.get(cell.dateIso) ?? []).filter(
+                      (s) => s.type !== "rest"
+                    );
+                    const dayTodos = (todosByDate.get(cell.dateIso) ?? []).filter(
+                      (t) => !t.completed
+                    );
+                    const isSel = selectedDay === cell.dateIso;
+                    const isToday = todayIso === cell.dateIso;
+                    const uniqueClients = Array.from(
+                      new Set(list.map((s) => s.clientId))
+                    );
+                    return (
+                      <button
+                        key={cell.dateIso}
+                        type="button"
+                        onClick={() => selectDayInline(cell.dateIso!)}
+                        className={`h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col justify-between text-left transition-all ${
+                          isSel
+                            ? "border-brand-accent bg-brand-accent/10 ring-1 ring-brand-accent"
+                            : isToday
+                            ? "border-foreground/50 bg-secondary/20"
+                            : "border-border hover:border-foreground/30 hover:bg-secondary/15"
                         }`}
                       >
-                        {cell.dayNum}
-                      </span>
-                      {dayTodos.length > 0 && (
-                        <span
-                          title={`${dayTodos.length} pendiente(s)`}
-                          className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[9px] font-bold"
-                        >
-                          <ListTodo className="h-2.5 w-2.5" />
-                          {dayTodos.length}
-                        </span>
-                      )}
-                    </div>
-
-                    {uniqueClients.length > 0 ? (
-                      <div className="flex items-center justify-between gap-1 w-full">
-                        <div className="flex items-center -space-x-1.5 overflow-hidden">
-                          {uniqueClients.slice(0, 3).map((cid) => (
-                            <ClientAvatar
-                              key={cid}
-                              client={clientMap.get(cid)}
-                              size="xs"
-                            />
-                          ))}
-                          {uniqueClients.length > 3 && (
-                            <span className="pl-2 text-[10px] font-bold text-muted-foreground">
-                              +{uniqueClients.length - 3}
+                        <div className="flex items-center justify-between w-full">
+                          <span
+                            className={`text-[11px] font-bold tabular-metrics ${
+                              isToday ? "text-brand-accent" : ""
+                            }`}
+                          >
+                            {cell.dayNum}
+                          </span>
+                          {dayTodos.length > 0 && (
+                            <span
+                              title={`${dayTodos.length} pendiente(s)`}
+                              className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1 py-0.5 text-[9px] font-bold leading-none"
+                            >
+                              {dayTodos.length}
                             </span>
                           )}
                         </div>
-                        <span className="hidden sm:inline text-[10px] text-muted-foreground tabular-metrics">
-                          {list.length}
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-[10px] text-muted-foreground/50">
-                        {dayTodos.length > 0 ? "Pendientes" : ""}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          /* WEEK VIEW */
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-bold uppercase tracking-wider">
-                Semana · {formatWeekRangeLabel(weekCursor)}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setWeekCursor((w) => shiftWeek(w, -1))}
-                  className="h-8 px-2.5 text-xs"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setWeekCursor(currentWeekStart);
-                    selectDayInline(todayIso);
-                  }}
-                  className="h-8 px-3 text-xs"
-                >
-                  Hoy
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setWeekCursor((w) => shiftWeek(w, 1))}
-                  className="h-8 px-2.5 text-xs"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-3">
-              {weekDays.map((day) => {
-                const dayList = (sessionsByDate.get(day.dateIso) ?? []).filter(
-                  (s) => s.type !== "rest"
-                );
-                const dayTodos = (todosByDate.get(day.dateIso) ?? []).filter(
-                  (t) => !t.completed
-                );
-                const isSel = selectedDay === day.dateIso;
-                return (
-                  <div
-                    key={day.dateIso}
-                    onClick={() => selectDayInline(day.dateIso)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        selectDayInline(day.dateIso);
-                      }
-                    }}
-                    className={`rounded-2xl border bg-card p-3.5 space-y-3 min-h-[190px] cursor-pointer transition-all ${
-                      isSel
-                        ? "border-brand-accent ring-1 ring-brand-accent"
-                        : day.isToday
-                        ? "border-foreground/50"
-                        : "border-border hover:border-foreground/30"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between border-b border-border pb-2">
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                          {day.label}
-                        </div>
-                        <div className="text-lg font-black tabular-metrics">
-                          {day.dayNumber}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {dayTodos.length > 0 && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[10px] font-bold">
-                            {dayTodos.length}
+                        {uniqueClients.length > 0 ? (
+                          <div className="flex items-center justify-between gap-1 w-full">
+                            <div className="flex items-center -space-x-1.5 overflow-hidden">
+                              {uniqueClients.slice(0, 2).map((cid) => (
+                                <ClientAvatar
+                                  key={cid}
+                                  client={clientMap.get(cid)}
+                                  size="xs"
+                                />
+                              ))}
+                              {uniqueClients.length > 2 && (
+                                <span className="pl-2 text-[9px] font-bold text-muted-foreground">
+                                  +{uniqueClients.length - 2}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[9px] text-muted-foreground/50 leading-none">
+                            {dayTodos.length > 0 ? "Nota" : ""}
                           </span>
                         )}
-                        <span className="text-[11px] text-muted-foreground tabular-metrics">
-                          {dayList.length}
-                        </span>
-                      </div>
-                    </div>
-
-                    {dayList.length === 0 ? (
-                      <div className="text-[11px] text-muted-foreground py-4 text-center">
-                        Clic para planificar
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {dayList.map((sess) => {
-                          const c = clientMap.get(sess.clientId);
-                          const isDone = sess.status === "completed";
-                          return (
-                            <div
-                              key={sess.id}
-                              className="rounded-xl border border-border bg-secondary/25 p-2 space-y-1"
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <ClientAvatar client={c} size="xs" />
-                                <span className="text-xs font-bold truncate">
-                                  {c
-                                    ? `${c.firstName} ${c.lastName}`
-                                    : "Alumno"}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-muted-foreground truncate">
-                                {sess.title}
-                              </div>
-                              <span
-                                className={`text-[10px] font-bold uppercase block ${
-                                  isDone
-                                    ? "text-brand-accent"
-                                    : "text-muted-foreground"
-                                }`}
-                              >
-                                {isDone ? "Completada" : "Pendiente"}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* INTEGRATED INTERACTIVE DAY WORKSPACE (No Modals, No Lateral Drawers) */}
-        <div
-          ref={workspaceRef}
-          className="rounded-2xl border border-brand-accent/40 bg-card overflow-hidden"
-        >
-          <div className="px-5 py-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-secondary/15">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-widest text-brand-accent">
-                Día seleccionado · {selectedDay}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase capitalize">
+            ) : (
+              /* COMPACT WEEK VIEW */
+              <div className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-bold uppercase tracking-wider">
+                    Semana · {formatWeekRangeLabel(weekCursor)}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setWeekCursor((w) => shiftWeek(w, -1))}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setWeekCursor(currentWeekStart);
+                        selectDayInline(todayIso);
+                      }}
+                      className="h-8 px-3 text-xs"
+                    >
+                      Hoy
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setWeekCursor((w) => shiftWeek(w, 1))}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {weekDays.map((day) => {
+                    const dayList = (sessionsByDate.get(day.dateIso) ?? []).filter(
+                      (s) => s.type !== "rest"
+                    );
+                    const dayTodos = (todosByDate.get(day.dateIso) ?? []).filter(
+                      (t) => !t.completed
+                    );
+                    const isSel = selectedDay === day.dateIso;
+                    const uniqueClients = Array.from(
+                      new Set(dayList.map((s) => s.clientId))
+                    );
+                    return (
+                      <button
+                        key={day.dateIso}
+                        type="button"
+                        onClick={() => selectDayInline(day.dateIso)}
+                        className={`rounded-xl border bg-secondary/15 p-3 text-left transition-all flex items-center justify-between gap-3 ${
+                          isSel
+                            ? "border-brand-accent bg-brand-accent/10 ring-1 ring-brand-accent"
+                            : day.isToday
+                            ? "border-foreground/50"
+                            : "border-border hover:border-foreground/30"
+                        }`}
+                      >
+                        <div>
+                          <div className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                            {day.label}
+                          </div>
+                          <div className="text-base font-black tabular-metrics">
+                            {day.dayNumber}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {dayTodos.length > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[10px] font-bold">
+                              <ListTodo className="h-2.5 w-2.5" />
+                              {dayTodos.length}
+                            </span>
+                          )}
+                          {uniqueClients.length > 0 ? (
+                            <div className="flex items-center -space-x-1.5">
+                              {uniqueClients.slice(0, 3).map((cid) => (
+                                <ClientAvatar
+                                  key={cid}
+                                  client={clientMap.get(cid)}
+                                  size="xs"
+                                />
+                              ))}
+                              {uniqueClients.length > 3 && (
+                                <span className="pl-2 text-[10px] font-bold text-muted-foreground">
+                                  +{uniqueClients.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">
+                              Libre
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: INTEGRATED INTERACTIVE DAY WORKSPACE (No Modals, No Page Scroll) */}
+          <div
+            ref={workspaceRef}
+            className="lg:col-span-5 rounded-2xl border border-brand-accent/40 bg-card overflow-hidden lg:max-h-[480px] flex flex-col"
+          >
+          <div className="px-4 py-3 border-b border-border space-y-2.5 bg-secondary/15 shrink-0">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-widest text-brand-accent">
+                {selectedDay}
+              </div>
+              <h2 className="font-display text-lg font-extrabold uppercase capitalize leading-tight">
                 {formatDayHeading(selectedDay)}
               </h2>
             </div>
@@ -1028,7 +996,7 @@ export default function CoachAgendaPage() {
               <button
                 type="button"
                 onClick={() => setDayTab("sessions")}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                className={`px-3 py-1 rounded-full text-xs font-bold transition-colors ${
                   dayTab === "sessions"
                     ? "bg-brand-accent text-black"
                     : "border border-border text-muted-foreground hover:text-foreground"
@@ -1039,25 +1007,25 @@ export default function CoachAgendaPage() {
               <button
                 type="button"
                 onClick={() => setDayTab("assign")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold transition-colors ${
                   dayTab === "assign"
                     ? "bg-brand-accent text-black"
                     : "border border-border text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <Layers className="h-3.5 w-3.5" />
+                <Layers className="h-3 w-3" />
                 Planificar aquí
               </button>
               <button
                 type="button"
                 onClick={() => setDayTab("todos")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold transition-colors ${
                   dayTab === "todos"
                     ? "bg-brand-accent text-black"
                     : "border border-border text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <ListTodo className="h-3.5 w-3.5" />
+                <ListTodo className="h-3 w-3" />
                 Pendientes (
                 {selectedDayTodos.filter((t) => !t.completed).length})
               </button>
@@ -1066,34 +1034,34 @@ export default function CoachAgendaPage() {
 
           {/* TAB 1: SESSIONS OF SELECTED DAY (Review / Edit / Move / Live) */}
           {dayTab === "sessions" && (
-            <div className="p-5 space-y-4">
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
               {selectedDaySessions.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-3">
-                  <p className="text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border p-5 text-center space-y-3">
+                  <p className="text-xs text-muted-foreground">
                     No hay sesiones asignadas para este día.
                   </p>
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button
                       size="sm"
                       onClick={() => setDayTab("assign")}
-                      className="rounded-full text-xs font-bold uppercase gap-1.5"
+                      className="rounded-full text-xs font-bold uppercase gap-1.5 h-8"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Asignar plantilla en este día
+                      Planificar aquí
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => setDayTab("todos")}
-                      className="rounded-full text-xs font-bold uppercase gap-1.5"
+                      className="rounded-full text-xs font-bold uppercase gap-1.5 h-8"
                     >
                       <ListTodo className="h-3.5 w-3.5" />
-                      Agregar pendiente
+                      Pendiente
                     </Button>
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-2.5">
                   {selectedDaySessions.map((sess) => {
                     const c = clientMap.get(sess.clientId);
                     const isDone = sess.status === "completed";
@@ -1248,10 +1216,10 @@ export default function CoachAgendaPage() {
 
           {/* TAB 2: INLINE ASSIGN TEMPLATE ON THIS DAY */}
           {dayTab === "assign" && (
-            <div className="p-5 space-y-4">
+            <div className="p-4 space-y-3.5 overflow-y-auto flex-1">
               {templates.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-2">
-                  <p className="text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border p-5 text-center space-y-2">
+                  <p className="text-xs text-muted-foreground">
                     Todavía no tenés plantillas de rutina o semana creadas.
                   </p>
                   <Link
@@ -1262,8 +1230,8 @@ export default function CoachAgendaPage() {
                   </Link>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                  <div className="lg:col-span-5 space-y-3">
+                <div className="space-y-3.5">
+                  <div className="space-y-2">
                     <label className={FIELD_LABEL_CLASS}>
                       1. Elegí plantilla (Rutina o Semana)
                     </label>
@@ -1278,16 +1246,14 @@ export default function CoachAgendaPage() {
                         </option>
                       ))}
                     </select>
-                    <p className="text-xs text-muted-foreground">
-                      Si elegís una plantilla de <strong>Semana</strong>, se
-                      programará toda la semana correspondiente al{" "}
-                      <strong>{selectedDay}</strong>. Si es{" "}
-                      <strong>Rutina</strong>, se asignará exactamente en{" "}
-                      <strong>{selectedDay}</strong>.
+                    <p className="text-[11px] text-muted-foreground">
+                      <strong>Semana</strong> programa toda la semana del{" "}
+                      <strong>{selectedDay}</strong>; <strong>Rutina</strong>{" "}
+                      asigna solo en ese día.
                     </p>
                   </div>
 
-                  <div className="lg:col-span-7 space-y-3">
+                  <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className={FIELD_LABEL_CLASS}>
                         2. Elegí alumno(s) ({assignClientIds.length})
@@ -1380,39 +1346,41 @@ export default function CoachAgendaPage() {
 
           {/* TAB 3: PENDIENTES DEL DÍA + GENERALES */}
           {dayTab === "todos" && (
-            <div className="p-5 space-y-5">
+            <div className="p-4 space-y-4 overflow-y-auto flex-1">
               <form
                 onSubmit={handleAddTodo}
-                className="flex flex-col sm:flex-row sm:items-center gap-2"
+                className="space-y-2"
               >
-                <input
-                  value={newTodoText}
-                  onChange={(e) => setNewTodoText(e.target.value)}
-                  placeholder={`Agregar pendiente ${
-                    newTodoForDay ? `para el ${selectedDay}` : "general"
-                  }...`}
-                  className="flex-1 min-w-0 rounded-xl border border-input bg-secondary/40 px-3.5 py-2 text-sm"
-                />
-                <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground px-2 cursor-pointer shrink-0">
+                <div className="flex items-center gap-2">
+                  <input
+                    value={newTodoText}
+                    onChange={(e) => setNewTodoText(e.target.value)}
+                    placeholder={`Agregar pendiente ${
+                      newTodoForDay ? `(${selectedDay})` : "general"
+                    }...`}
+                    className="flex-1 min-w-0 rounded-xl border border-input bg-secondary/40 px-3 py-1.5 text-xs"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={savingTodo || !newTodoText.trim()}
+                    className="rounded-xl h-8 px-3 text-xs font-bold uppercase gap-1 shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Agregar
+                  </Button>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newTodoForDay}
                     onChange={(e) => setNewTodoForDay(e.target.checked)}
                   />
-                  En fecha ({selectedDay})
+                  Vincular a esta fecha ({selectedDay})
                 </label>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={savingTodo || !newTodoText.trim()}
-                  className="rounded-xl h-9 px-4 text-xs font-bold uppercase gap-1 shrink-0"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Agregar
-                </Button>
               </form>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="space-y-3">
                 {/* Day Todos */}
                 <div className="rounded-xl border border-border bg-secondary/15 p-4 space-y-3">
                   <div className="text-xs font-bold uppercase tracking-widest text-brand-accent">
@@ -1485,6 +1453,7 @@ export default function CoachAgendaPage() {
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </AppShell>
