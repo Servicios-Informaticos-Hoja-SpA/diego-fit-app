@@ -19,6 +19,11 @@ import { ListCardSkeleton } from "@/components/ui/Skeletons";
 import { getSantiagoTodayIso } from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { ScheduledSessionDoc } from "@/types/routine";
+import {
+  formatDurationSec,
+  formatPaceSecPerKm,
+  type RunningLogDoc,
+} from "@/types/running";
 import type { WorkoutLogDoc, WorkoutPostNote } from "@/types/workout";
 
 function buildMonthCells(year: number, month: number) {
@@ -37,11 +42,12 @@ function buildMonthCells(year: number, month: number) {
 }
 
 export default function ClientHistoryPage() {
-  const { profile } = useAuth();
+  const { profile, getIdToken } = useAuth();
   const [todayIso, setTodayIso] = useState("2026-01-05");
   const [monthCursor, setMonthCursor] = useState({ year: 2026, month: 0 });
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [logs, setLogs] = useState<WorkoutLogDoc[]>([]);
+  const [runs, setRuns] = useState<RunningLogDoc[]>([]);
   const [sessions, setSessions] = useState<ScheduledSessionDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
@@ -97,6 +103,22 @@ export default function ClientHistoryPage() {
             )
           );
         }
+
+        try {
+          const token = await getIdToken();
+          if (token && !cancelled) {
+            const runRes = await fetch(
+              `/api/running/logs?clientId=${encodeURIComponent(profile!.uid)}`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            if (runRes.ok && !cancelled) {
+              const runData = (await runRes.json()) as { items?: RunningLogDoc[] };
+              setRuns(runData.items ?? []);
+            }
+          }
+        } catch {
+          // Non-blocking
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -105,7 +127,7 @@ export default function ClientHistoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [profile, reloadTick]);
+  }, [profile, getIdToken, reloadTick]);
 
   const cells = useMemo(
     () => buildMonthCells(monthCursor.year, monthCursor.month),
@@ -127,8 +149,11 @@ export default function ClientHistoryPage() {
       set.add(l.scheduledDate);
       set.add(l.completedAt.slice(0, 10));
     }
+    for (const r of runs) {
+      set.add(r.date);
+    }
     return set;
-  }, [logs]);
+  }, [logs, runs]);
 
   const missedDates = useMemo(() => {
     const set = new Set<string>();
@@ -152,6 +177,11 @@ export default function ClientHistoryPage() {
         l.completedAt.slice(0, 10) === selectedDate
     );
   }, [logs, selectedDate]);
+
+  const selectedRuns = useMemo(() => {
+    if (!selectedDate) return [];
+    return runs.filter((r) => r.date === selectedDate);
+  }, [runs, selectedDate]);
 
   const selectedMissedSessions = useMemo(() => {
     if (!selectedDate) return [];
@@ -299,12 +329,41 @@ export default function ClientHistoryPage() {
                 <ListCardSkeleton rows={3} />
               </div>
             ) : selectedLogs.length === 0 &&
+              selectedRuns.length === 0 &&
               selectedMissedSessions.length === 0 ? (
               <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
                 No hay sesiones registradas en esta fecha.
               </div>
             ) : (
               <>
+                {selectedRuns.map((r) => (
+                  <div
+                    key={r.id}
+                    className="rounded-2xl border border-brand-accent/30 bg-card p-5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-brand-accent">
+                        Corrida registrada · {r.date}
+                      </div>
+                      <div className="text-base font-extrabold mt-0.5 truncate">
+                        {r.title}
+                      </div>
+                      {r.notes && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {r.notes}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right tabular-metrics shrink-0">
+                      <div className="text-lg font-black">{r.distanceKm} km</div>
+                      <div className="text-xs text-muted-foreground">
+                        {formatDurationSec(r.movingTimeSec)} ·{" "}
+                        {formatPaceSecPerKm(r.paceSecPerKm)}
+                        {r.avgHr ? ` · ${r.avgHr} bpm` : ""}
+                      </div>
+                    </div>
+                  </div>
+                ))}
                 {selectedMissedSessions.map((ms) => (
                   <div
                     key={ms.id}
@@ -437,6 +496,9 @@ export default function ClientHistoryPage() {
           onClose={() => setRunDrawerOpen(false)}
           clientId={profile.uid}
           defaultDate={selectedDate ?? undefined}
+          onSaved={(newRun) => {
+            if (newRun) setRuns((prev) => [newRun, ...prev]);
+          }}
         />
       )}
     </AppShell>

@@ -21,13 +21,19 @@ import {
 } from "@/lib/offline/outbox";
 import type { ExerciseDoc } from "@/types/exercise";
 import type { ScheduledSessionDoc } from "@/types/routine";
+import {
+  formatDurationSec,
+  formatPaceSecPerKm,
+  type RunningLogDoc,
+} from "@/types/running";
 
 export default function ClientTodayPage() {
-  const { profile, coachBranding } = useAuth();
+  const { profile, coachBranding, getIdToken } = useAuth();
   const [todayIso, setTodayIso] = useState<string>("2026-01-05");
   const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const [selectedDate, setSelectedDate] = useState<string>("2026-01-05");
   const [weekSessions, setWeekSessions] = useState<ScheduledSessionDoc[]>([]);
+  const [runs, setRuns] = useState<RunningLogDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
   const [runDrawerOpen, setRunDrawerOpen] = useState(false);
@@ -92,6 +98,47 @@ export default function ClientTodayPage() {
           setWeekSessions(merged);
         }
 
+        const pendingRuns: RunningLogDoc[] = getOfflineOutbox(profile!.uid)
+          .filter((o) => o.kind === "running_log")
+          .map((o) => ({
+            id: o.id,
+            clientId: profile!.uid,
+            date: o.payload.date,
+            title: `${o.payload.title} (Pendiente)`,
+            distanceKm: Number(o.payload.distanceKm.toFixed(2)),
+            movingTimeSec: o.payload.movingTimeSec,
+            paceSecPerKm: Math.round(
+              o.payload.movingTimeSec / o.payload.distanceKm
+            ),
+            avgHr: o.payload.avgHr ?? null,
+            elevationGainM: o.payload.elevationGainM ?? null,
+            notes: o.payload.notes ?? "",
+            source: "manual",
+            externalId: null,
+            createdAt: o.createdAt,
+            updatedAt: o.createdAt,
+          }));
+
+        try {
+          const token = await getIdToken();
+          if (token && navigator.onLine) {
+            const runRes = await fetch(
+              `/api/running/logs?clientId=${encodeURIComponent(profile!.uid)}`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            if (runRes.ok && !cancelled) {
+              const runData = (await runRes.json()) as {
+                items?: RunningLogDoc[];
+              };
+              setRuns([...pendingRuns, ...(runData.items ?? [])]);
+            }
+          } else if (!cancelled) {
+            setRuns(pendingRuns);
+          }
+        } catch {
+          if (!cancelled) setRuns(pendingRuns);
+        }
+
         // Pre-cache exercises for the current week so offline workouts always open
         if (merged.length > 0 && navigator.onLine) {
           const exIds = Array.from(
@@ -137,11 +184,12 @@ export default function ClientTodayPage() {
     return () => {
       cancelled = true;
     };
-  }, [profile]);
+  }, [profile, getIdToken]);
 
   const selectedDayInfo =
     weekDays.find((d) => d.dateIso === selectedDate) ?? weekDays[0];
   const daySessions = weekSessions.filter((s) => s.date === selectedDate);
+  const dayRuns = runs.filter((r) => r.date === selectedDate);
   const completedWeekCount = weekSessions.filter(
     (s) => s.type !== "rest" && s.status === "completed"
   ).length;
@@ -545,6 +593,39 @@ export default function ClientTodayPage() {
             </aside>
           </div>
         )}
+      {dayRuns.length > 0 && (
+        <div className="rounded-2xl border border-brand-accent/30 bg-card overflow-hidden">
+          <div className="px-5 py-3 border-b border-border text-xs font-bold uppercase tracking-widest text-brand-accent">
+            Corridas registradas ({selectedDayInfo.label} {selectedDayInfo.dayNumber})
+          </div>
+          <div className="divide-y divide-border">
+            {dayRuns.map((r) => (
+              <div
+                key={r.id}
+                className="px-5 py-3 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">{r.title}</div>
+                  {r.notes && (
+                    <p className="text-xs text-muted-foreground truncate">
+                      {r.notes}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right tabular-metrics shrink-0">
+                  <div className="text-sm font-black">{r.distanceKm} km</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {formatDurationSec(r.movingTimeSec)} ·{" "}
+                    {formatPaceSecPerKm(r.paceSecPerKm)}
+                    {r.avgHr ? ` · ${r.avgHr} bpm` : ""}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       </div>
 
       {profile && (
@@ -553,6 +634,9 @@ export default function ClientTodayPage() {
           onClose={() => setRunDrawerOpen(false)}
           clientId={profile.uid}
           defaultDate={selectedDate}
+          onSaved={(newRun) => {
+            if (newRun) setRuns((prev) => [newRun, ...prev]);
+          }}
         />
       )}
     </AppShell>
