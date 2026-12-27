@@ -310,6 +310,7 @@ export default function CoachDashboardPage() {
   }
 
   async function handleToggleTodo(todo: CoachTodo) {
+    const previous = todos;
     const nextCompleted = !todo.completed;
     const nextCompletedAt = nextCompleted ? new Date().toISOString() : null;
     setTodos((prev) =>
@@ -326,8 +327,8 @@ export default function CoachDashboardPage() {
     );
     try {
       const token = await getIdToken();
-      if (!token) return;
-      await fetch("/api/coach/todos", {
+      if (!token) throw new Error("Sin sesión");
+      const res = await fetch("/api/coach/todos", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -335,22 +336,25 @@ export default function CoachDashboardPage() {
         },
         body: JSON.stringify({ id: todo.id, completed: nextCompleted }),
       });
+      if (!res.ok) throw new Error("Request failed");
     } catch {
-      // Ignore network error after optimistic update
+      setTodos(previous);
     }
   }
 
   async function handleRemoveTodo(id: string) {
+    const previous = todos;
     setTodos((prev) => prev.filter((t) => t.id !== id));
     try {
       const token = await getIdToken();
-      if (!token) return;
-      await fetch(`/api/coach/todos?id=${encodeURIComponent(id)}`, {
+      if (!token) throw new Error("Sin sesión");
+      const res = await fetch(`/api/coach/todos?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (!res.ok) throw new Error("Request failed");
     } catch {
-      // Ignore network error after optimistic UI update
+      setTodos(previous);
     }
   }
 

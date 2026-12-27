@@ -496,73 +496,115 @@ export default function CoachAgendaPage() {
 
   async function handleAddTodo(e: React.FormEvent) {
     e.preventDefault();
-    if (!newTodoText.trim()) return;
+    const text = newTodoText.trim();
+    if (!text) return;
+    const targetDate = newTodoForDay ? selectedDay : null;
+    const tempId = `temp_${Date.now()}`;
+    const optimisticItem: CoachTodoItem = {
+      id: tempId,
+      text,
+      date: targetDate,
+      completed: false,
+    };
+
+    setNewTodoText("");
+    setTodos((prev) => [optimisticItem, ...prev]);
     setSavingTodo(true);
     try {
       const token = await getIdToken();
-      if (!token) return;
+      if (!token) throw new Error("Sin sesión");
       const res = await fetch("/api/coach/todos", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          text: newTodoText.trim(),
-          date: newTodoForDay ? selectedDay : null,
-        }),
+        body: JSON.stringify({ text, date: targetDate }),
       });
-      if (res.ok) {
-        setNewTodoText("");
-        triggerReload();
+      if (!res.ok) throw new Error("Request failed");
+      const data = (await res.json()) as { item?: CoachTodoItem };
+      if (data.item) {
+        setTodos((prev) => prev.map((t) => (t.id === tempId ? data.item! : t)));
       }
+    } catch {
+      setTodos((prev) => prev.filter((t) => t.id !== tempId));
+      setNewTodoText(text);
+      toast.error("No se pudo guardar el pendiente.");
     } finally {
       setSavingTodo(false);
     }
   }
 
   async function handleToggleTodo(todo: CoachTodoItem) {
-    const token = await getIdToken();
-    if (!token) return;
-    await fetch("/api/coach/todos", {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ id: todo.id, completed: !todo.completed }),
-    });
-    triggerReload();
+    const previous = todos;
+    const nextCompleted = !todo.completed;
+    setTodos((prev) =>
+      prev.map((t) =>
+        t.id === todo.id ? { ...t, completed: nextCompleted } : t
+      )
+    );
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error("Sin sesión");
+      const res = await fetch("/api/coach/todos", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id: todo.id, completed: nextCompleted }),
+      });
+      if (!res.ok) throw new Error("Request failed");
+    } catch {
+      setTodos(previous);
+      toast.error("No se pudo actualizar el pendiente. Se revirtió el cambio.");
+    }
   }
 
   async function handleSaveTodoEdit(id: string) {
-    if (!editingTodoText.trim()) return;
-    const token = await getIdToken();
-    if (!token) return;
-    await fetch("/api/coach/todos", {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        id,
-        text: editingTodoText.trim(),
-        date: editingTodoDate || null,
-      }),
-    });
+    const nextText = editingTodoText.trim();
+    if (!nextText) return;
+    const nextDate = editingTodoDate || null;
+    const previous = todos;
+    setTodos((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, text: nextText, date: nextDate } : t
+      )
+    );
     setEditingTodoId(null);
-    triggerReload();
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error("Sin sesión");
+      const res = await fetch("/api/coach/todos", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id, text: nextText, date: nextDate }),
+      });
+      if (!res.ok) throw new Error("Request failed");
+    } catch {
+      setTodos(previous);
+      toast.error("No se pudo editar el pendiente. Se revirtió el cambio.");
+    }
   }
 
   async function handleDeleteTodo(id: string) {
-    const token = await getIdToken();
-    if (!token) return;
-    await fetch(`/api/coach/todos?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    triggerReload();
+    const previous = todos;
+    setTodos((prev) => prev.filter((t) => t.id !== id));
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error("Sin sesión");
+      const res = await fetch(`/api/coach/todos?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Request failed");
+    } catch {
+      setTodos(previous);
+      toast.error("No se pudo eliminar el pendiente. Se revirtió el cambio.");
+    }
   }
 
   return (
