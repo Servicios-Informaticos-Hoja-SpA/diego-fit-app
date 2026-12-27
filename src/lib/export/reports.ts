@@ -242,10 +242,36 @@ export function openPrintableWeeklyPlanReport(
         )
         .join("");
 
+      const runHtml =
+        s.type === "running" && s.runningPlan
+          ? `<div style="margin-top:6px;font-size:12px;">
+              <strong>${escapeHtml(s.runningPlan.kind)}</strong>
+              ${s.runningPlan.targetDistanceKm ? ` · ${s.runningPlan.targetDistanceKm} km` : ""}
+              ${s.runningPlan.targetDurationMin ? ` · ${s.runningPlan.targetDurationMin} min` : ""}
+              ${s.runningPlan.targetPace ? ` @ ${escapeHtml(s.runningPlan.targetPace)} /km` : ""}
+              ${s.runningPlan.targetZone ? ` · ${escapeHtml(s.runningPlan.targetZone)}` : ""}
+              ${
+                (s.runningPlan.stages?.length ?? 0) > 0
+                  ? `<ul style="margin:4px 0 0 16px;padding:0;">${s.runningPlan.stages!
+                      .map(
+                        (st) =>
+                          `<li><strong>${escapeHtml(st.label)}</strong>: ${
+                            (st.repeat ?? 1) > 1 ? `${st.repeat} × ` : ""
+                          }${st.value} ${st.mode === "distance" ? "km" : "min"}${
+                            st.targetPace ? ` @ ${escapeHtml(st.targetPace)}/km` : ""
+                          }</li>`
+                      )
+                      .join("")}</ul>`
+                  : ""
+              }
+            </div>`
+          : "";
+
       return `
       <div style="border:1px solid #d4d4d8;border-radius:8px;padding:12px;margin-bottom:10px;page-break-inside:avoid;">
         <div style="font-size:11px;color:#52525b;text-transform:uppercase;">${escapeHtml(s.date)} · ${escapeHtml(s.type)}${s.estimatedMinutes ? ` · ${s.estimatedMinutes} min` : ""}</div>
         <div style="font-size:16px;font-weight:800;margin-top:2px;">${escapeHtml(s.title)}</div>
+        ${runHtml}
         ${s.coachNotes ? `<p style="font-size:12px;color:#3f3f46;margin:4px 0 0;">${escapeHtml(s.coachNotes)}</p>` : ""}
         ${blocksHtml}
       </div>`;

@@ -1656,7 +1656,18 @@ function CoachClientPlannerContent() {
                               </div>
                               <div className="text-right tabular-metrics">
                                 <div className="text-sm font-black text-brand-accent">
-                                  {log.totalVolumeKg.toLocaleString("es-CL")} kg
+                                  {log.entries.reduce(
+                                    (acc, e) =>
+                                      acc +
+                                      e.sets.filter((s) => s.completed).length,
+                                    0
+                                  )}
+                                  /
+                                  {log.entries.reduce(
+                                    (acc, e) => acc + e.sets.length,
+                                    0
+                                  )}{" "}
+                                  series
                                 </div>
                                 <div className="text-[11px] text-muted-foreground">
                                   {log.completedByRole === "client"
@@ -1800,7 +1811,18 @@ function CoachClientPlannerContent() {
                           </div>
                           <div className="text-right tabular-metrics">
                             <div className="text-sm font-black text-brand-accent">
-                              {log.totalVolumeKg.toLocaleString("es-CL")} kg
+                              {log.entries.reduce(
+                                (acc, e) =>
+                                  acc +
+                                  e.sets.filter((s) => s.completed).length,
+                                0
+                              )}
+                              /
+                              {log.entries.reduce(
+                                (acc, e) => acc + e.sets.length,
+                                0
+                              )}{" "}
+                              series
                             </div>
                             <div className="text-[11px] text-muted-foreground">
                               {log.completedByRole === "client"
@@ -1877,10 +1899,19 @@ function CoachClientPlannerContent() {
               <div className="p-4">
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-                  Volumen total
+                  Series completadas
                 </div>
                 <div className="text-2xl font-black tabular-metrics mt-1.5">
-                  {progressStats.totalVolumeKg.toLocaleString("es-CL")} kg
+                  {workoutLogs.reduce(
+                    (acc, l) =>
+                      acc +
+                      (l.entries ?? []).reduce(
+                        (ea, en) =>
+                          ea + (en.sets ?? []).filter((s) => s.completed).length,
+                        0
+                      ),
+                    0
+                  )}
                 </div>
               </div>
             </div>

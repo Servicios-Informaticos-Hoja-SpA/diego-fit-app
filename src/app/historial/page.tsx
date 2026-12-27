@@ -10,13 +10,17 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FileText, Plus } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { ManualRunDrawer } from "@/components/running/ManualRunDrawer";
 import { Button } from "@/components/ui/button";
 import { ListCardSkeleton } from "@/components/ui/Skeletons";
 import { getSantiagoTodayIso } from "@/lib/date/santiago";
+import {
+  downloadWorkoutHistoryCsv,
+  openPrintableClientReport,
+} from "@/lib/export/reports";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { ScheduledSessionDoc } from "@/types/routine";
 import {
@@ -42,7 +46,7 @@ function buildMonthCells(year: number, month: number) {
 }
 
 export default function ClientHistoryPage() {
-  const { profile, getIdToken } = useAuth();
+  const { profile, coachBranding, getIdToken } = useAuth();
   const [todayIso, setTodayIso] = useState("2026-01-05");
   const [monthCursor, setMonthCursor] = useState({ year: 2026, month: 0 });
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -229,10 +233,83 @@ export default function ClientHistoryPage() {
   return (
     <AppShell allowedRoles={["client"]}>
       <div className="space-y-6">
-        <div className="border-b border-border pb-4">
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-            HISTORIAL
-          </h1>
+        <div className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+              HISTORIAL
+            </h1>
+            <p className="text-xs text-muted-foreground mt-1">
+              Tocá un día para revisar tus sesiones, corridas y exportar tu historial.
+            </p>
+          </div>
+          {profile && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => downloadWorkoutHistoryCsv(profile, logs)}
+                className="rounded-full text-xs gap-1.5 h-8"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Excel (.csv)
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  openPrintableClientReport(
+                    profile,
+                    coachBranding?.brandName || "Diego Fit",
+                    sessions,
+                    logs
+                  )
+                }
+                className="rounded-full text-xs gap-1.5 h-8"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                PDF historial
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Summary Strip */}
+        <div className="rounded-2xl border border-border bg-card grid grid-cols-3 divide-x divide-border">
+          <div className="p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              Entrenamientos
+            </div>
+            <div className="text-xl font-black tabular-metrics mt-0.5">
+              {logs.length}
+            </div>
+          </div>
+          <div className="p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              Series completadas
+            </div>
+            <div className="text-xl font-black tabular-metrics mt-0.5">
+              {logs.reduce(
+                (acc, l) =>
+                  acc +
+                  (l.entries ?? []).reduce(
+                    (ea, en) => ea + (en.sets ?? []).filter((s) => s.completed).length,
+                    0
+                  ),
+                0
+              )}
+            </div>
+          </div>
+          <div className="p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              Corridas
+            </div>
+            <div className="text-xl font-black tabular-metrics mt-0.5">
+              {runs.length}{" "}
+              <span className="text-xs font-normal text-muted-foreground">
+                ({runs.reduce((a, r) => a + r.distanceKm, 0).toFixed(1)} km)
+              </span>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -398,8 +475,18 @@ export default function ClientHistoryPage() {
                           {new Date(log.completedAt).toLocaleString("es-CL")}
                         </div>
                         <div className="text-xs text-muted-foreground tabular-metrics mt-0.5">
-                          Duración: {Math.round(log.durationSec / 60)} min ·
-                          Volumen: {log.totalVolumeKg} kg
+                          Duración: {Math.round(log.durationSec / 60)} min ·{" "}
+                          {log.entries.reduce(
+                            (acc, e) =>
+                              acc + e.sets.filter((s) => s.completed).length,
+                            0
+                          )}
+                          /
+                          {log.entries.reduce(
+                            (acc, e) => acc + e.sets.length,
+                            0
+                          )}{" "}
+                          series · {log.entries.length} ejercicio(s)
                         </div>
                       </div>
                       <span className="text-xs text-muted-foreground">

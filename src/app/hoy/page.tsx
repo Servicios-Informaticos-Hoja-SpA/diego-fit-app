@@ -3,16 +3,18 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
-import { Check, Plus, WifiOff } from "lucide-react";
+import { Check, FileText, Plus, WifiOff } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { ManualRunDrawer } from "@/components/running/ManualRunDrawer";
 import { TodaySkeleton } from "@/components/ui/Skeletons";
 import {
+  formatWeekRangeLabel,
   getSantiagoTodayIso,
   getWeekDays,
   getWeekStartMonday,
 } from "@/lib/date/santiago";
+import { openPrintableWeeklyPlanReport } from "@/lib/export/reports";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import {
   getOfflineOutbox,
@@ -222,14 +224,33 @@ export default function ClientTodayPage() {
               </span>
             </div>
             {profile && (
-              <button
-                type="button"
-                onClick={() => setRunDrawerOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
-              >
-                <Plus className="h-3.5 w-3.5 text-brand-accent" />
-                Registrar corrida
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {weekSessions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPrintableWeeklyPlanReport(
+                        profile,
+                        coachBranding?.brandName || "Diego Fit",
+                        formatWeekRangeLabel(currentWeekStart),
+                        weekSessions
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-brand-accent" />
+                    PDF semana
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRunDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5 text-brand-accent" />
+                  Registrar corrida
+                </button>
+              </div>
             )}
           </div>
         </div>
