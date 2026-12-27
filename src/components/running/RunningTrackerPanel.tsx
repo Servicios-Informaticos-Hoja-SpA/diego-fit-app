@@ -242,7 +242,7 @@ export function RunningTrackerPanel({
         </div>
       ) : runs.length === 0 ? (
         <div className="p-6 text-center text-xs text-muted-foreground">
-          Sin corridas registradas. Registrá una manualmente o importá un
+          Sin corridas registradas. Registra una manualmente o importa un
           archivo <strong>.GPX</strong> de tu reloj o app.
         </div>
       ) : (

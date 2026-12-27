@@ -30,6 +30,11 @@ import {
   getWeekStartMonday,
 } from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import {
+  invalidateCache,
+  loadCoachExercisesCached,
+  loadCoachTemplatesCached,
+} from "@/lib/cache/client-cache";
 import type { ExerciseDoc } from "@/types/exercise";
 import type {
   ScheduledSessionDoc,
@@ -115,7 +120,10 @@ export default function CoachTemplatesPage() {
     null
   );
 
-  const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
+  const triggerReload = useCallback(() => {
+    if (profile) invalidateCache(`templates:${profile.uid}`);
+    setReloadTick((n) => n + 1);
+  }, [profile]);
 
   useEffect(() => {
     if (!profile) return;
@@ -123,73 +131,24 @@ export default function CoachTemplatesPage() {
     async function load() {
       try {
         const db = getFirebaseDb();
-        const [tplSnap, boardsSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, "templates"),
-              where("coachId", "==", profile!.uid)
-            )
-          ),
+        const [loadedTemplates, boardsSnap, loadedEx] = await Promise.all([
+          loadCoachTemplatesCached(profile!.uid),
           getDocs(
             query(
               collection(db, "tacticalBoards"),
               where("coachId", "==", profile!.uid)
             )
           ),
+          loadCoachExercisesCached(profile!.uid),
         ]);
 
         if (!cancelled) {
-          setTemplates(
-            tplSnap.docs
-              .map((d) => ({ ...(d.data() as TemplateDoc), id: d.id }))
-              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          );
+          setTemplates(loadedTemplates);
           setTacticalBoards(
             boardsSnap.docs.map(
               (d) => ({ ...(d.data() as TacticalBoardDoc), id: d.id })
             )
           );
-        }
-
-        let loadedEx: ExerciseDoc[] = [];
-        const token = await getIdToken();
-        if (token && !cancelled) {
-          try {
-            const exRes = await fetch("/api/exercises/search?limit=200", {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            if (exRes.ok && !cancelled) {
-              const exData = await exRes.json();
-              loadedEx = exData.items ?? [];
-            }
-          } catch {
-            // Fall through to direct Firestore fallback
-          }
-        }
-        if (loadedEx.length === 0 && !cancelled) {
-          const [globalExSnap, ownExSnap] = await Promise.all([
-            getDocs(
-              query(collection(db, "exercises"), where("scope", "==", "global"))
-            ),
-            getDocs(
-              query(
-                collection(db, "exercises"),
-                where("ownerCoachId", "==", profile!.uid)
-              )
-            ),
-          ]);
-          const exMap = new Map<string, ExerciseDoc>();
-          for (const snap of [globalExSnap, ownExSnap]) {
-            for (const d of snap.docs) {
-              const raw = d.data() as Omit<ExerciseDoc, "id">;
-              if (!raw.archived) exMap.set(d.id, { ...raw, id: d.id });
-            }
-          }
-          loadedEx = Array.from(exMap.values()).sort((a, b) =>
-            a.name.localeCompare(b.name, "es")
-          );
-        }
-        if (!cancelled) {
           setExercises(loadedEx);
         }
       } catch {
@@ -431,7 +390,7 @@ export default function CoachTemplatesPage() {
       );
       setAssigning(null);
     } catch {
-      setAssignError("No se pudo asignar. Intentá nuevamente.");
+      setAssignError("No se pudo asignar. Intenta nuevamente.");
       toast.error("No se pudo asignar la plantilla.");
     } finally {
       setAssignBusy(false);
@@ -484,7 +443,7 @@ export default function CoachTemplatesPage() {
             {editorMode && (
               <BackButton label="Volver a plantillas" onClick={closeEditor} />
             )}
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
               {editorMode === "block"
                 ? editingTemplate
                   ? "EDITAR BLOQUE"
@@ -502,7 +461,7 @@ export default function CoachTemplatesPage() {
           </div>
 
           {!editorMode && (
-            <div data-tour="template-create-btns" className="grid grid-cols-3 gap-2">
+            <div data-tour="template-create-btns" className="grid grid-cols-3 gap-1.5 sm:gap-2">
               {(
                 [
                   ["block", "Bloque"],
@@ -513,7 +472,7 @@ export default function CoachTemplatesPage() {
                 <Button
                   key={m}
                   onClick={() => startNew(m)}
-                  className="rounded-full font-bold uppercase tracking-wider h-10 px-2.5 sm:px-4 text-xs gap-1"
+                  className="rounded-full font-bold uppercase tracking-wider h-8 sm:h-10 px-2.5 sm:px-4 text-[11px] sm:text-xs gap-1"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {label}
@@ -614,7 +573,7 @@ export default function CoachTemplatesPage() {
             </div>
             {routineTemplates.length === 0 && (
               <p className="text-xs text-muted-foreground">
-                Primero creá plantillas de <strong>Rutina</strong> para poder
+                Primero crea plantillas de <strong>Rutina</strong> para poder
                 armarlas en una semana.
               </p>
             )}
@@ -672,8 +631,8 @@ export default function CoachTemplatesPage() {
             routineTemplates={routineTemplates}
             submitLabel={
               editingTemplate
-                ? "Actualizar plantilla de rutina"
-                : "Guardar nueva plantilla de rutina"
+                ? "Actualizar rutina"
+                : "Guardar rutina"
             }
             onSave={handleSaveRoutineTemplate}
             onSaveBlockTemplate={async (name: string, blk: SessionBlock) =>
@@ -728,7 +687,7 @@ export default function CoachTemplatesPage() {
                 <div className="p-8 text-center text-sm text-muted-foreground">
                   {search.trim()
                     ? `No se encontraron plantillas que coincidan con "${search.trim()}".`
-                    : "Todavía no guardaste plantillas de este tipo. Usá los botones Bloque, Rutina o Semana arriba para crear la primera."}
+                    : "Todavía no guardaste plantillas de este tipo. Usa los botones Bloque, Rutina o Semana arriba para crear la primera."}
                 </div>
               ) : (
                 <div className="divide-y divide-border">

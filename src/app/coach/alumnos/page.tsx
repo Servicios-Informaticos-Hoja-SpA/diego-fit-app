@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
-import { Check, Copy, X } from "lucide-react";
+import { Check, Copy, MoreHorizontal, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -56,6 +56,7 @@ export default function CoachClientsPage() {
     null
   );
   const [resettingUid, setResettingUid] = useState<string | null>(null);
+  const [openActionsUid, setOpenActionsUid] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"pass" | "msg" | null>(null);
 
   // Form fields
@@ -381,7 +382,7 @@ export default function CoachClientsPage() {
     try {
       const token = await getIdToken();
       if (!token) {
-        toast.error("Sesión expirada. Volvé a iniciar sesión.");
+        toast.error("Sesión expirada. Vuelve a iniciar sesión.");
         return;
       }
       const res = await fetch(`/api/admin/users/${client.uid}/reset-password`, {
@@ -426,8 +427,8 @@ export default function CoachClientsPage() {
       kind === "pass"
         ? createdCreds.temporaryPassword || createdCreds.resetLink || ""
         : createdCreds.temporaryPassword
-        ? `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, acá tenés tus datos de acceso:\n\nPortal: ${loginUrl}\nEmail: ${createdCreds.email}\nClave temporal: ${createdCreds.temporaryPassword}\n\nAl ingresar te va a pedir crear tu contraseña personal.`
-        : `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, usá este enlace para definir tu contraseña:\n${createdCreds.resetLink}`;
+        ? `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, aquí tienes tus datos de acceso:\n\nPortal: ${loginUrl}\nEmail: ${createdCreds.email}\nClave temporal: ${createdCreds.temporaryPassword}\n\nAl ingresar te va a pedir crear tu contraseña personal.`
+        : `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, usa este enlace para definir tu contraseña:\n${createdCreds.resetLink}`;
 
     try {
       await navigator.clipboard.writeText(text);
@@ -587,8 +588,8 @@ export default function CoachClientsPage() {
           }
           subtitle={
             editingClient
-              ? "Actualizá los datos personales, objetivos deportivos y plan/recordatorio de pago."
-              : "Creá el acceso privado para tu alumno. Podrá completar su perfil y cambiar su contraseña al ingresar."
+              ? "Actualiza los datos personales, objetivos deportivos y plan/recordatorio de pago."
+              : "Crea el acceso privado para tu alumno. Podrá completar su perfil y cambiar su contraseña al ingresar."
           }
           footer={
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
@@ -738,7 +739,7 @@ export default function CoachClientsPage() {
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">
                     {reminderEnabled
-                      ? "Activo — elegí modalidad, monto y fecha"
+                      ? "Activo — elige modalidad, monto y fecha"
                       : "Desactivado por defecto"}
                   </div>
                 </div>
@@ -912,9 +913,12 @@ export default function CoachClientsPage() {
                       )}
                     </div>
                     <div className="text-xs text-muted-foreground break-words">
-                      {client.email}
+                      <span className="hidden sm:inline">{client.email}</span>
                       {client.clientProfile?.goal && (
-                        <span> · {client.clientProfile.goal}</span>
+                        <span>
+                          <span className="hidden sm:inline"> · </span>
+                          {client.clientProfile.goal}
+                        </span>
                       )}
                       {client.paymentReminder?.enabled &&
                         client.paymentReminder.nextDueDate && (
@@ -929,25 +933,98 @@ export default function CoachClientsPage() {
                     <div className="text-xs pt-0.5 tabular-metrics">
                       {clientWeek.length > 0 ? (
                         <span className="text-foreground/90">
-                          Semana actual:{" "}
-                          <strong>{clientWeek.length} sesión(es)</strong> (
-                          {assignedDayLabels.join(", ")}) · {completedCount}/
-                          {clientWeek.length} completadas
+                          <span className="hidden sm:inline">Semana actual: </span>
+                          <strong>
+                            {completedCount}/{clientWeek.length} sesiones
+                          </strong>
+                          {assignedDayLabels.length > 0 && (
+                            <span className="text-muted-foreground">
+                              {" "}
+                              ({assignedDayLabels.join(", ")})
+                            </span>
+                          )}
                         </span>
                       ) : (
                         <span className="text-muted-foreground">
-                          Sin sesiones planificadas esta semana
+                          Sin sesiones esta semana
                         </span>
                       )}
                     </div>
                     </div>
                   </div>
 
+                  {/* Mobile Compact Action Bar (1 primary CTA + "..." overflow) */}
+                  <div className="sm:hidden space-y-2 w-full">
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/coach/alumnos/${client.uid}`}
+                        className="inline-flex h-9 flex-1 items-center justify-center rounded-xl bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase tracking-wider whitespace-nowrap text-center"
+                      >
+                        {client.readOnly ? "Ver ficha" : "Planificar"}
+                      </Link>
+                      {!client.readOnly && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          aria-label="Más acciones"
+                          onClick={() =>
+                            setOpenActionsUid((prev) =>
+                              prev === client.uid ? null : client.uid
+                            )
+                          }
+                          className="h-9 w-9 rounded-xl shrink-0"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
+                    {!client.readOnly && openActionsUid === client.uid && (
+                      <div className="grid grid-cols-3 gap-1.5 pt-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setOpenActionsUid(null);
+                            openEditDrawer(client);
+                          }}
+                          className="h-8 rounded-lg text-xs"
+                        >
+                          Editar
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={resettingUid === client.uid}
+                          onClick={() => {
+                            setOpenActionsUid(null);
+                            handleResetPassword(client, "temp_password");
+                          }}
+                          className="h-8 rounded-lg text-xs"
+                        >
+                          {resettingUid === client.uid ? "..." : "Clave"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setOpenActionsUid(null);
+                            handleToggleActive(client);
+                          }}
+                          className="h-8 rounded-lg text-xs"
+                        >
+                          {client.active ? "Desactivar" : "Reactivar"}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Desktop/Tablet Full Action Bar */}
                   <div
                     className={
                       client.readOnly
-                        ? "grid grid-cols-1 shrink-0 w-full lg:w-[140px]"
-                        : "grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0 w-full lg:w-[440px]"
+                        ? "hidden sm:grid grid-cols-1 shrink-0 w-full lg:w-[140px]"
+                        : "hidden sm:grid grid-cols-4 gap-2 shrink-0 w-full lg:w-[440px]"
                     }
                   >
                     <Link

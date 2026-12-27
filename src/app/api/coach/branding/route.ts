@@ -5,37 +5,44 @@ import {
   requireRole,
   verifyServerAuth,
 } from "@/lib/auth/server";
+import { normalizeLoginSlug, validateLoginSlug } from "@/lib/branding/slug";
+import {
+  generateUniqueLoginSlug,
+  isLoginSlugTaken,
+} from "@/lib/branding/slug.server";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { DEFAULT_ACCENT_HEX, DEFAULT_BRAND_NAME } from "@/lib/theme/color-engine";
+import type { UserDoc } from "@/types/user";
 
-const RESERVED_SLUGS = new Set([
-  "admin",
-  "api",
-  "coach",
-  "master",
-  "login",
-  "logout",
-  "hoy",
-  "perfil",
-  "progreso",
-  "historial",
-  "onboarding",
-  "entrenar",
-  "recuperar-contrasena",
-  "cuenta-inactiva",
-]);
+const RASTER_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
-const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const logoDataUrlOrHttpUrl = z
+  .string()
+  .trim()
+  .max(350_000, "La imagen subida es demasiado pesada.")
+  .refine(
+    (val) =>
+      val === "" ||
+      val.startsWith("https://") ||
+      val.startsWith("http://") ||
+      RASTER_DATA_URL_RE.test(val),
+    "La URL o imagen del logo no es válida (solo JPG, PNG o WebP)."
+  )
+  .optional()
+  .nullable();
 
 const updateBrandingSchema = z.object({
-  brandName: z.string().trim().min(1, "Ingresá un nombre de marca.").max(60),
+  brandName: z.string().trim().min(1, "Ingresa un nombre de marca.").max(60),
   loginSlug: z
     .string()
     .trim()
     .max(32, "El enlace corto no puede superar 32 caracteres.")
     .optional()
     .nullable(),
-  logoUrl: z
+  logoUrl: logoDataUrlOrHttpUrl,
+  logoSource: z.enum(["default", "upload", "link"]).optional(),
+  logoUploadedUrl: logoDataUrlOrHttpUrl,
+  logoLinkUrl: z
     .string()
     .trim()
     .url("La URL del logo no es válida.")
@@ -52,18 +59,6 @@ const updateBrandingSchema = z.object({
   instagramHandle: z.string().trim().max(50).optional().default(""),
 });
 
-function normalizeSlug(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return cleaned || null;
-}
-
 export async function PATCH(request: Request) {
   try {
     const auth = await verifyServerAuth(request);
@@ -79,40 +74,15 @@ export async function PATCH(request: Request) {
     }
 
     const data = parsed.data;
-    const slug = normalizeSlug(data.loginSlug);
+    const db = getAdminDb();
+    let slug = normalizeLoginSlug(data.loginSlug);
 
     if (slug) {
-      if (slug.length < 3) {
-        return NextResponse.json(
-          { error: "El enlace corto debe tener al menos 3 caracteres." },
-          { status: 400 }
-        );
+      const validationError = validateLoginSlug(slug);
+      if (validationError) {
+        return NextResponse.json({ error: validationError }, { status: 400 });
       }
-      if (!SLUG_REGEX.test(slug)) {
-        return NextResponse.json(
-          {
-            error:
-              "El enlace corto solo puede contener letras minúsculas, números y guiones.",
-          },
-          { status: 400 }
-        );
-      }
-      if (RESERVED_SLUGS.has(slug)) {
-        return NextResponse.json(
-          { error: `El nombre "${slug}" está reservado. Elegí otro.` },
-          { status: 400 }
-        );
-      }
-
-      const db = getAdminDb();
-      const conflictSnap = await db
-        .collection("users")
-        .where("branding.loginSlug", "==", slug)
-        .limit(2)
-        .get();
-
-      const conflict = conflictSnap.docs.find((d) => d.id !== auth.uid);
-      if (conflict) {
+      if (await isLoginSlugTaken(db, slug, auth.uid)) {
         return NextResponse.json(
           {
             error: `El enlace "/login/${slug}" ya está en uso por otro entrenador.`,
@@ -120,19 +90,55 @@ export async function PATCH(request: Request) {
           { status: 409 }
         );
       }
+    } else {
+      const userSnap = await db.collection("users").doc(auth.uid).get();
+      const userDoc = userSnap.data() as UserDoc | undefined;
+      slug = await generateUniqueLoginSlug(db, {
+        brandName: data.brandName,
+        firstName: userDoc?.firstName,
+        lastName: userDoc?.lastName,
+        excludeUid: auth.uid,
+      });
     }
+
+    const uploadedUrl = data.logoUploadedUrl
+      ? data.logoUploadedUrl
+      : data.logoUrl?.startsWith("data:image/")
+      ? data.logoUrl
+      : null;
+    const linkUrl = data.logoLinkUrl
+      ? data.logoLinkUrl
+      : data.logoUrl && !data.logoUrl.startsWith("data:image/")
+      ? data.logoUrl
+      : null;
+    const resolvedSource =
+      data.logoSource ??
+      (data.logoUrl
+        ? data.logoUrl.startsWith("data:image/")
+          ? "upload"
+          : "link"
+        : "default");
+
+    const resolvedLogoUrl =
+      resolvedSource === "upload"
+        ? uploadedUrl
+        : resolvedSource === "link"
+        ? linkUrl
+        : null;
 
     const nextBranding = {
       brandName: data.brandName || DEFAULT_BRAND_NAME,
       loginSlug: slug,
-      logoUrl: data.logoUrl ? data.logoUrl : null,
+      logoUrl: resolvedLogoUrl,
+      logoSource: resolvedSource,
+      logoUploadedUrl: uploadedUrl,
+      logoLinkUrl: linkUrl,
       accentHex: data.accentHex || DEFAULT_ACCENT_HEX,
       bio: data.bio || "",
       whatsappNumber: data.whatsappNumber || "",
       instagramHandle: data.instagramHandle || "",
     };
 
-    const db = getAdminDb();
     await db.collection("users").doc(auth.uid).update({
       branding: nextBranding,
       updatedAt: new Date().toISOString(),

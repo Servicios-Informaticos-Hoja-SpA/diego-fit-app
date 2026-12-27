@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
-import { doc, setDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useToast } from "@/components/ui/ToastProvider";
 import { getFirebaseDb } from "@/lib/firebase/client";
@@ -20,13 +20,32 @@ export function OfflineSyncProvider({
   const toast = useToast();
   const syncingRef = useRef(false);
 
-  // Register lightweight service worker for offline app shell
+  // Register lightweight service worker for offline app shell in production;
+  // in localhost/dev, actively purge any cached SW & CacheStorage so Turbopack CSS/JS never serve stale chunks.
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
       return;
     }
+    const isLocal =
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+
+    if (isLocal || process.env.NODE_ENV !== "production") {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+      if ("caches" in window) {
+        window.caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
+          .catch(() => {});
+      }
+      return;
+    }
+
     navigator.serviceWorker.register("/sw.js").catch(() => {
-      // Non-fatal in dev or restricted contexts
+      // Non-fatal in restricted contexts
     });
   }, []);
 
@@ -49,8 +68,12 @@ export function OfflineSyncProvider({
       for (const item of queue) {
         try {
           if (item.kind === "workout_complete") {
-            const cleanLog = JSON.parse(JSON.stringify(item.logDoc));
-            await setDoc(doc(db, "workoutLogs", item.logDoc.id), cleanLog);
+            const logRef = doc(db, "workoutLogs", item.logDoc.id);
+            const existingLog = await getDoc(logRef);
+            if (!existingLog.exists()) {
+              const cleanLog = JSON.parse(JSON.stringify(item.logDoc));
+              await setDoc(logRef, cleanLog);
+            }
             await updateDoc(doc(db, "scheduledSessions", item.sessionId), {
               status: "completed",
               activeLock: null,

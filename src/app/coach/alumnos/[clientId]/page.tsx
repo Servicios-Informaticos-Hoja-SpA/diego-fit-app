@@ -17,6 +17,7 @@ import {
 } from "firebase/firestore";
 import {
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -42,6 +43,7 @@ import {
   TemplateSearchPicker,
   type SearchableTemplateOption,
 } from "@/components/planner/TemplateSearchPicker";
+import { ClientTacticalAssignmentsPanel } from "@/components/tactical/ClientTacticalAssignmentsPanel";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { BackButton } from "@/components/ui/BackButton";
@@ -68,6 +70,11 @@ import {
   openPrintableWeeklyPlanReport,
 } from "@/lib/export/reports";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import {
+  invalidateCache,
+  loadCoachExercisesCached,
+  loadCoachTemplatesCached,
+} from "@/lib/cache/client-cache";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import type { ExerciseDoc } from "@/types/exercise";
 import {
@@ -180,7 +187,7 @@ function CoachClientPlannerContent() {
   const [bodyMetrics, setBodyMetrics] = useState<BodyMetricDoc[]>([]);
 
   const [activeTab, setActiveTab] = useState<
-    "planner" | "history" | "progress" | "assessment" | "notes"
+    "planner" | "history" | "progress" | "assessment" | "tactical" | "notes"
   >(() => (initialTabParam === "assessment" ? "assessment" : "planner"));
   const [calendarView, setCalendarView] = useState<"week" | "month">("week");
   const [historyViewMode, setHistoryViewMode] = useState<"calendar" | "list">(
@@ -273,14 +280,15 @@ function CoachClientPlannerContent() {
           setOwnerCoachName(null);
         }
 
-        // Fetch all scheduledSessions for this client so BOTH weekly & monthly/history views are instant
+        // Fetch all scheduledSessions for this client + shared cached templates & exercises in parallel
         const [
           sessionsSnap,
           logsSnap,
           boardsSnap,
-          tplSnap,
+          loadedTemplates,
           privSnap,
           metricsSnap,
+          loadedExercises,
         ] = await Promise.all([
           getDocs(
             query(
@@ -300,14 +308,10 @@ function CoachClientPlannerContent() {
               where("coachId", "==", profile!.uid)
             )
           ),
-          getDocs(
-            query(
-              collection(db, "templates"),
-              where("coachId", "==", profile!.uid)
-            )
-          ),
+          loadCoachTemplatesCached(profile!.uid),
           getDocs(collection(db, "users", clientId, "privateCoachNotes")),
           getDocs(collection(db, "users", clientId, "bodyMetrics")),
+          loadCoachExercisesCached(profile!.uid),
         ]);
 
         if (!cancelled) {
@@ -325,11 +329,7 @@ function CoachClientPlannerContent() {
               (d) => ({ ...(d.data() as TacticalBoardDoc), id: d.id })
             )
           );
-          setTemplates(
-            tplSnap.docs.map(
-              (d) => ({ ...(d.data() as TemplateDoc), id: d.id })
-            )
-          );
+          setTemplates(loadedTemplates);
           setPrivateNotes(
             privSnap.docs
               .map((d) => ({ ...(d.data() as NoteEntry), id: d.id }))
@@ -340,47 +340,6 @@ function CoachClientPlannerContent() {
               .map((d) => ({ ...(d.data() as BodyMetricDoc), id: d.id }))
               .sort((a, b) => a.date.localeCompare(b.date))
           );
-        }
-
-        let loadedExercises: ExerciseDoc[] = [];
-        const token = await getIdToken();
-        if (token && !cancelled) {
-          try {
-            const exRes = await fetch("/api/exercises/search?limit=200", {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            if (exRes.ok && !cancelled) {
-              const exData = await exRes.json();
-              loadedExercises = exData.items ?? [];
-            }
-          } catch {
-            // Fall through to direct Firestore fallback
-          }
-        }
-        if (loadedExercises.length === 0 && !cancelled) {
-          const [globalExSnap, ownExSnap] = await Promise.all([
-            getDocs(
-              query(collection(db, "exercises"), where("scope", "==", "global"))
-            ),
-            getDocs(
-              query(
-                collection(db, "exercises"),
-                where("ownerCoachId", "==", profile!.uid)
-              )
-            ),
-          ]);
-          const exMap = new Map<string, ExerciseDoc>();
-          for (const snap of [globalExSnap, ownExSnap]) {
-            for (const d of snap.docs) {
-              const raw = d.data() as Omit<ExerciseDoc, "id">;
-              if (!raw.archived) exMap.set(d.id, { ...raw, id: d.id });
-            }
-          }
-          loadedExercises = Array.from(exMap.values()).sort((a, b) =>
-            a.name.localeCompare(b.name, "es")
-          );
-        }
-        if (!cancelled) {
           setExercises(loadedExercises);
         }
       } catch {
@@ -448,6 +407,7 @@ function CoachClientPlannerContent() {
       })
     );
     await setDoc(ref, clean);
+    invalidateCache(`templates:${profile.uid}`);
     triggerReload();
   }
 
@@ -549,7 +509,7 @@ function CoachClientPlannerContent() {
       triggerReload();
     } catch (err) {
       console.error("[Planner] Assign routine template failed:", err);
-      toast.error("No se pudo asignar la rutina.", "Verificá los permisos o intentá nuevamente.");
+      toast.error("No se pudo asignar la rutina.", "Verifica los permisos o intenta nuevamente.");
     } finally {
       setAssigningRoutineId(null);
     }
@@ -901,13 +861,13 @@ function CoachClientPlannerContent() {
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
-      <div className="space-y-6">
+      <div className="space-y-4 sm:space-y-6">
         {/* Top Breadcrumb & Client Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-4">
-          <div className="space-y-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 border-b border-border pb-3 sm:pb-4">
+          <div className="space-y-2">
             <BackButton label="Volver a alumnos" href="/coach/alumnos" />
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-full bg-primary/15 border border-primary/30 text-primary flex items-center justify-center font-display font-bold text-base uppercase shrink-0 overflow-hidden">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-primary/15 border border-primary/30 text-primary flex items-center justify-center font-display font-bold text-sm sm:text-base uppercase shrink-0 overflow-hidden">
                 {client?.photoUrl ? (
                   <img
                     src={client.photoUrl}
@@ -921,10 +881,10 @@ function CoachClientPlannerContent() {
                 )}
               </div>
               <div className="min-w-0">
-                <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight truncate">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight truncate leading-none">
                   {client ? `${client.firstName} ${client.lastName}` : "ALUMNO"}
                 </h1>
-                <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 truncate">
                   {client?.email}
                   {client?.clientProfile?.goal
                     ? ` · Objetivo: ${client.clientProfile.goal}`
@@ -937,12 +897,12 @@ function CoachClientPlannerContent() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 w-full sm:w-auto shrink-0">
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 w-full sm:w-auto shrink-0">
             <Button
               size="sm"
               variant={activeTab === "planner" ? "default" : "outline"}
               onClick={() => setActiveTab("planner")}
-              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
+              className="h-8 sm:h-9 w-full rounded-lg text-[11px] sm:text-xs justify-center px-2 sm:px-3 whitespace-nowrap"
             >
               Rutinas
             </Button>
@@ -950,7 +910,7 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "history" ? "default" : "outline"}
               onClick={() => setActiveTab("history")}
-              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
+              className="h-8 sm:h-9 w-full rounded-lg text-[11px] sm:text-xs justify-center px-2 sm:px-3 whitespace-nowrap"
             >
               Historial
             </Button>
@@ -958,7 +918,7 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "progress" ? "default" : "outline"}
               onClick={() => setActiveTab("progress")}
-              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
+              className="h-8 sm:h-9 w-full rounded-lg text-[11px] sm:text-xs justify-center px-2 sm:px-3 whitespace-nowrap"
             >
               Progreso
             </Button>
@@ -966,15 +926,23 @@ function CoachClientPlannerContent() {
               size="sm"
               variant={activeTab === "assessment" ? "default" : "outline"}
               onClick={() => setActiveTab("assessment")}
-              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
+              className="h-8 sm:h-9 w-full rounded-lg text-[11px] sm:text-xs justify-center px-2 sm:px-3 whitespace-nowrap"
             >
               Evaluación
             </Button>
             <Button
               size="sm"
+              variant={activeTab === "tactical" ? "default" : "outline"}
+              onClick={() => setActiveTab("tactical")}
+              className="h-8 sm:h-9 w-full rounded-lg text-[11px] sm:text-xs justify-center px-2 sm:px-3 whitespace-nowrap"
+            >
+              Pizarras
+            </Button>
+            <Button
+              size="sm"
               variant={activeTab === "notes" ? "default" : "outline"}
               onClick={() => setActiveTab("notes")}
-              className="h-9 w-full rounded-lg text-xs justify-center px-3 whitespace-nowrap"
+              className="h-8 sm:h-9 w-full rounded-lg text-[11px] sm:text-xs justify-center px-2 sm:px-3 whitespace-nowrap"
             >
               Notas
             </Button>
@@ -1808,11 +1776,11 @@ function CoachClientPlannerContent() {
                   <div className="divide-y divide-border">
                     {workoutLogs.map((log) => (
                       <details key={log.id} className="group">
-                        <summary className="px-5 py-4 cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 hover:bg-secondary/30 transition-colors">
-                          <div className="flex items-center gap-3">
+                        <summary className="px-4 sm:px-5 py-3.5 cursor-pointer list-none flex items-center justify-between gap-3 hover:bg-secondary/30 transition-colors">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
                             <span className="h-2 w-2 rounded-full bg-brand-accent shrink-0" />
-                            <div>
-                              <div className="text-sm font-bold">
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold truncate">
                                 {allClientSessions.find(
                                   (s) => s.id === log.sessionId
                                 )?.title || `Sesión del ${log.scheduledDate}`}
@@ -1824,41 +1792,70 @@ function CoachClientPlannerContent() {
                               </div>
                             </div>
                           </div>
-                          <div className="text-right tabular-metrics">
-                            <div className="text-sm font-black text-brand-accent">
-                              {log.entries.reduce(
-                                (acc, e) =>
-                                  acc +
-                                  e.sets.filter((s) => s.completed).length,
-                                0
-                              )}
-                              /
-                              {log.entries.reduce(
-                                (acc, e) => acc + e.sets.length,
-                                0
-                              )}{" "}
-                              series
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right tabular-metrics">
+                              <div className="text-sm font-black text-brand-accent">
+                                {log.entries.reduce(
+                                  (acc, e) =>
+                                    acc +
+                                    e.sets.filter((s) => s.completed).length,
+                                  0
+                                )}
+                                /
+                                {log.entries.reduce(
+                                  (acc, e) => acc + e.sets.length,
+                                  0
+                                )}{" "}
+                                series
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {log.completedByRole === "client"
+                                  ? "Alumno"
+                                  : "Coach"}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-muted-foreground">
-                              {log.completedByRole === "client"
-                                ? "Alumno"
-                                : "Coach"}
-                            </div>
+                            <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180 shrink-0" />
                           </div>
                         </summary>
-                        <div className="px-5 pb-4 pt-1 border-t border-border/50 space-y-2 text-xs">
+                        <div className="px-4 sm:px-5 pb-4 pt-2 border-t border-border/50 bg-secondary/15 space-y-2 text-xs">
                           {log.entries.map((ent) => (
                             <div key={ent.itemId} className="py-1.5 space-y-1">
-                              <div className="font-semibold">
-                                {ent.exerciseNameSnapshot}
+                              <div className="font-semibold flex flex-wrap items-center gap-1.5">
+                                <span>{ent.exerciseNameSnapshot}</span>
+                                {ent.substitutedFromName && (
+                                  <span className="text-[11px] font-normal text-muted-foreground">
+                                    (en lugar de {ent.substitutedFromName})
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex flex-wrap gap-3 text-muted-foreground tabular-metrics">
+                              <div className="flex flex-wrap gap-1.5 text-muted-foreground tabular-metrics">
                                 {ent.sets.map((s) => (
-                                  <span key={s.setNumber}>
-                                    S{s.setNumber}:{" "}
+                                  <span
+                                    key={s.setNumber}
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] ${
+                                      s.completed
+                                        ? "border-border bg-card text-foreground"
+                                        : "border-border/50 bg-secondary/40 text-muted-foreground line-through"
+                                    }`}
+                                  >
+                                    <span className="text-muted-foreground font-semibold">
+                                      S{s.setNumber}
+                                    </span>
                                     <strong className="text-foreground">
                                       {formatLoggedSetValue(s)}
                                     </strong>
+                                    {s.prescribedWeight != null &&
+                                      s.actualWeight != null &&
+                                      s.prescribedWeight !== s.actualWeight && (
+                                        <span className="text-[10px] text-muted-foreground">
+                                          (obj. {s.prescribedWeight}kg)
+                                        </span>
+                                      )}
+                                    {s.actualRpe != null && (
+                                      <span className="text-[10px] text-brand-accent font-semibold">
+                                        RPE {s.actualRpe}
+                                      </span>
+                                    )}
                                   </span>
                                 ))}
                               </div>
@@ -1962,7 +1959,7 @@ function CoachClientPlannerContent() {
                 <SimpleLineChart
                   data={activeExercisePr?.series ?? []}
                   unit="kg"
-                  emptyLabel="Cuando el alumno complete entrenamientos con carga, acá aparecerá su curva de progresión y PRs."
+                  emptyLabel="Cuando el alumno complete entrenamientos con carga, aquí aparecerá su curva de progresión y PRs."
                 />
 
                 {progressStats.prList.length > 0 && (
@@ -2051,7 +2048,7 @@ function CoachClientPlannerContent() {
                     1. Informe histórico (cargas reales y evolución)
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Elegí un rango de fechas o todo el historial para exportar.
+                    Elige un rango de fechas o todo el historial para exportar.
                   </p>
                 </div>
 
@@ -2222,6 +2219,15 @@ function CoachClientPlannerContent() {
           />
         )}
 
+        {/* Tactical Folders & Loose Plays Tab */}
+        {activeTab === "tactical" && client && profile && (
+          <ClientTacticalAssignmentsPanel
+            clientId={clientId}
+            coachId={client.coachId || profile.uid}
+            isMaster={profile.role === "master"}
+          />
+        )}
+
         {/* Notes Tab */}
         {activeTab === "notes" && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -2290,9 +2296,9 @@ function CoachClientPlannerContent() {
                 photoUrl: isReadOnly ? null : profile?.photoUrl ?? null,
               }}
               title="CONVERSACIÓN CON EL ALUMNO"
-              subtitle="Visible para ambos · Podés enviar enlaces"
-              emptyText="Sin mensajes todavía. Escribí acá para responder consultas o dejar indicaciones al alumno."
-              placeholder="Escribí una indicación o respuesta..."
+              subtitle="Visible para ambos · Puedes enviar enlaces"
+              emptyText="Sin mensajes todavía. Escribe aquí para responder consultas o dejar indicaciones al alumno."
+              placeholder="Escribe una indicación o respuesta..."
             />
           </div>
         )}
@@ -2460,6 +2466,7 @@ function CoachClientPlannerContent() {
                                 {board && (
                                   <TacticalBoardCanvas
                                     title={board.title}
+                                    sport={board.sport}
                                     pitchType={board.pitchType}
                                     steps={board.steps}
                                     durationPerStepMs={board.durationPerStepMs}
@@ -2499,7 +2506,7 @@ function CoachClientPlannerContent() {
                     ASIGNAR ENTRENAMIENTO
                   </h2>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Elegí una de tus rutinas para asignarla a este día, o creá una rutina nueva.
+                    Elige una de tus rutinas para asignarla a este día, o crea una rutina nueva.
                   </p>
                 </div>
                 <button
@@ -2524,7 +2531,7 @@ function CoachClientPlannerContent() {
 
                   {routineTemplates.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-border bg-secondary/25 p-4 text-xs text-muted-foreground text-center">
-                      Todavía no tenés rutinas guardadas en tus plantillas. Creá una nueva abajo o desde la sección <strong>Plantillas</strong>.
+                      Todavía no tienes rutinas guardadas en tus plantillas. Crea una nueva abajo o desde la sección <strong>Plantillas</strong>.
                     </div>
                   ) : (
                     <>
@@ -2594,7 +2601,7 @@ function CoachClientPlannerContent() {
                       </div>
                       {filteredAssignRoutines.length > 12 && (
                         <p className="text-[11px] text-muted-foreground text-center">
-                          Mostrando 12 de {filteredAssignRoutines.length} rutinas — escribí para filtrar.
+                          Mostrando 12 de {filteredAssignRoutines.length} rutinas — escribe para filtrar.
                         </p>
                       )}
                     </>

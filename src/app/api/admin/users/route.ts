@@ -7,8 +7,15 @@ import {
   verifyServerAuth,
 } from "@/lib/auth/server";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase/admin";
+import { normalizeLoginSlug, validateLoginSlug } from "@/lib/branding/slug";
+import {
+  generateUniqueLoginSlug,
+  isLoginSlugTaken,
+} from "@/lib/branding/slug.server";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
+import { getSampleTacticalBoards } from "@/lib/tactical/sampleBoards";
 import { createUserSchema } from "@/lib/validations/users";
+import type { TacticalBoardDoc } from "@/types/tactical";
 import type { PaginatedUsersResponse, UserDoc } from "@/types/user";
 
 export async function GET(request: Request) {
@@ -132,6 +139,43 @@ export async function POST(request: Request) {
     const adminAuth = getAdminAuth();
     const db = getAdminDb();
 
+    // Resolve and validate unique short loginSlug BEFORE creating Auth user
+    let resolvedCoachSlug: string | null = null;
+    if (input.role === "coach") {
+      const requestedRaw = input.branding?.loginSlug;
+      if (requestedRaw && requestedRaw.trim()) {
+        const normalized = normalizeLoginSlug(requestedRaw);
+        if (!normalized) {
+          return NextResponse.json(
+            {
+              error:
+                "El enlace personalizado solo puede contener letras minúsculas, números y guiones.",
+            },
+            { status: 400 }
+          );
+        }
+        const validationError = validateLoginSlug(normalized);
+        if (validationError) {
+          return NextResponse.json({ error: validationError }, { status: 400 });
+        }
+        if (await isLoginSlugTaken(db, normalized)) {
+          return NextResponse.json(
+            {
+              error: `El enlace "/login/${normalized}" ya está en uso por otro entrenador.`,
+            },
+            { status: 409 }
+          );
+        }
+        resolvedCoachSlug = normalized;
+      } else {
+        resolvedCoachSlug = await generateUniqueLoginSlug(db, {
+          brandName: input.branding?.brandName,
+          firstName: input.firstName,
+          lastName: input.lastName,
+        });
+      }
+    }
+
     const initialPassword =
       input.credentialMode === "temp_password"
         ? input.temporaryPassword && input.temporaryPassword.length >= 8
@@ -158,7 +202,7 @@ export async function POST(request: Request) {
           if (activeCount >= maxClients) {
             return NextResponse.json(
               {
-                error: `Límite de alumnos activos alcanzado (${activeCount}/${maxClients}) para tu plan. Contactá al administrador para ampliar tu cupo.`,
+                error: `Límite de alumnos activos alcanzado (${activeCount}/${maxClients}) para tu plan. Contacta al administrador para ampliar tu cupo.`,
               },
               { status: 400 }
             );
@@ -231,6 +275,7 @@ export async function POST(request: Request) {
               brandName:
                 input.branding?.brandName ||
                 `${input.firstName} ${input.lastName}`.trim(),
+              loginSlug: resolvedCoachSlug,
               accentHex: input.branding?.accentHex || DEFAULT_ACCENT_HEX,
               logoUrl: null,
               bio: "",
@@ -244,6 +289,33 @@ export async function POST(request: Request) {
     };
 
     await db.collection("users").doc(uid).set(userDoc);
+
+    // Seed 5 personal starter tactical boards (1 per sport) for every new coach.
+    // Boards remain fully owned/editable/deletable by that coach.
+    if (input.role === "coach") {
+      try {
+        const samples = getSampleTacticalBoards("all");
+        const batch = db.batch();
+        for (const sample of samples) {
+          const ref = db.collection("tacticalBoards").doc();
+          const boardDoc: TacticalBoardDoc = {
+            ...sample,
+            id: ref.id,
+            coachId: uid,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          const clean = JSON.parse(JSON.stringify(boardDoc)) as TacticalBoardDoc;
+          batch.set(ref, clean);
+        }
+        await batch.commit();
+      } catch (seedErr) {
+        console.error(
+          "[POST /api/admin/users] Failed to seed starter tactical boards:",
+          seedErr
+        );
+      }
+    }
 
     let resetLink: string | null = null;
     if (input.credentialMode === "reset_link") {

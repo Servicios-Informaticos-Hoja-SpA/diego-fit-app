@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  ApiAuthError,
   handleApiError,
   requireRole,
   verifyServerAuth,
@@ -31,6 +32,18 @@ export async function POST(
     }
 
     const source = sourceSnap.data() as ExerciseDoc;
+    if (
+      auth.role !== "master" &&
+      source.scope !== "global" &&
+      source.ownerCoachId !== auth.uid
+    ) {
+      throw new ApiAuthError(
+        "No tienes permisos para clonar este ejercicio personal.",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
     const newRef = db.collection("exercises").doc();
     const nowIso = new Date().toISOString();
 

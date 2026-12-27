@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant mobile-landscape (@media (orientation: landscape) and (max-height: 540px) and (max-width: 1023px));
+@custom-variant landscape-wide (@media (orientation: landscape) and (min-width: 640px));
 
 @theme inline {
   --color-background: var(--background);
@@ -169,6 +171,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Proportional mobile typography & spacing scale (native app feel on phones) */
+@media (max-width: 639px), ((orientation: landscape) and (max-height: 540px) and (max-width: 1023px)) {
+  html {
+    font-size: 14.5px;
+  }
+}
+
 /* Prevent iOS Safari / PWA auto-zoom on input focus & double-tap */
 @media (max-width: 767px), (pointer: coarse) {
   input,
@@ -180,4 +189,65 @@
 
 html {
   touch-action: manipulation;
+  overscroll-behavior-y: none;
+}
+
+body {
+  overscroll-behavior-y: none;
+}
+
+/* Mobile portrait safe-area bottom clearance (both Coach & Client) */
+@media (max-width: 1023px) {
+  .pwa-mobile-main {
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Mobile landscape PWA safe-area helpers (collapsible PC-style sidebar takes 0px when closed) */
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 1023px) {
+  .pwa-landscape-main {
+    padding-left: env(safe-area-inset-left, 0px) !important;
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .pwa-landscape-safe-x {
+    padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+    padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+  }
+  /* Fit full 100x66 tactical pitch cleanly inside landscape phone height with zero cutoff */
+  .tactical-landscape-fit svg[viewBox="0 0 100 66"] {
+    width: min(100%, calc((100dvh - 5.75rem) * 100 / 66)) !important;
+    height: auto !important;
+    aspect-ratio: 100 / 66 !important;
+    max-height: calc(100dvh - 5.75rem) !important;
+    max-width: 100% !important;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .tactical-landscape-compact svg[viewBox="0 0 100 66"] {
+    max-height: calc(100dvh - 10.5rem) !important;
+    width: auto !important;
+    max-width: 100% !important;
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+
+/* Immersive fullscreen tactical pitch (works on iOS Safari, Android, tablets, desktop & PWA) */
+.tactical-immersive-fit svg[viewBox="0 0 100 66"] {
+  width: min(100vw, calc(100dvh * 100 / 66)) !important;
+  height: auto !important;
+  aspect-ratio: 100 / 66 !important;
+  max-height: 100dvh !important;
+  max-width: 100vw !important;
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Extra status-bar breathing room only when installed as standalone PWA */
+@media (display-mode: standalone) {
+  .pwa-standalone-safe-top {
+    padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+  }
 }

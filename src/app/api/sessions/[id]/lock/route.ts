@@ -116,7 +116,7 @@ export async function DELETE(
         session.coachId === auth.uid);
 
     if (!canRelease) {
-      throw new ApiAuthError("No podés liberar un bloqueo ajeno.", 403);
+      throw new ApiAuthError("No puedes liberar un bloqueo ajeno.", 403);
     }
 
     await ref.update({

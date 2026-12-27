@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   ChevronRight,
   List,
+  Maximize2,
   Play,
   Target,
   RefreshCw,
@@ -32,6 +33,7 @@ import {
   YouTubeFacade,
 } from "@/components/media/YouTubeFacade";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
+import { TacticalBoardViewerModal } from "@/components/tactical/TacticalBoardViewerModal";
 import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -158,9 +160,11 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
   const [runElevM, setRunElevM] = useState("");
   const [runStartTime, setRunStartTime] = useState("07:30");
 
-  // Modals (video in full-routine view, exercise substitution)
+  // Modals (video in full-routine view, fullscreen tactical board, exercise substitution)
   const [videoModalExercise, setVideoModalExercise] =
     useState<ExerciseDoc | null>(null);
+  const [fullscreenBoard, setFullscreenBoard] =
+    useState<TacticalBoardDoc | null>(null);
   const [substituteEntryIdx, setSubstituteEntryIdx] = useState<number | null>(
     null
   );
@@ -406,7 +410,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
         console.error("[WorkoutRunner] Load failed:", err);
         if (!cancelled) {
           setLoadError(
-            "No se pudo cargar la sesión. Verificá tu conexión o permisos."
+            "No se pudo cargar la sesión. Verifica tu conexión o permisos."
           );
         }
       } finally {
@@ -676,7 +680,9 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
           // Ignore
         }
         toast.success("Guardado en tu teléfono · Se subirá al volver la señal.");
-        router.replace("/hoy");
+        router.replace(
+          profile.role === "client" ? "/hoy" : "/coach/mi-entreno"
+        );
         return;
       }
 
@@ -715,7 +721,11 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
       }
 
       router.replace(
-        mode === "coach" ? `/coach/alumnos/${session.clientId}` : "/hoy"
+        mode === "coach"
+          ? `/coach/alumnos/${session.clientId}`
+          : profile.role === "client"
+          ? "/hoy"
+          : "/coach/mi-entreno"
       );
     } finally {
       setSubmitting(false);
@@ -724,10 +734,38 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-xs uppercase tracking-widest text-muted-foreground">
-          Cargando sesión...
-        </div>
+      <div className="min-h-screen bg-background flex flex-col animate-pulse">
+        <header
+          className="sticky top-0 z-30 border-b border-border bg-background/95 px-4 pb-3"
+          style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}
+        >
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
+            <div className="h-8 w-20 rounded-full bg-secondary" />
+            <div className="h-5 w-16 rounded bg-secondary/70" />
+          </div>
+        </header>
+        <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 pt-5 space-y-5">
+          <div className="space-y-2 border-b border-border pb-5">
+            <div className="h-3 w-40 rounded bg-secondary/70" />
+            <div className="h-9 w-64 max-w-full rounded bg-secondary" />
+          </div>
+          {Array.from({ length: 2 }).map((_, i) => (
+            <div
+              key={i}
+              className="rounded-2xl border border-border bg-card p-4 space-y-3"
+            >
+              <div className="h-4 w-36 rounded bg-secondary" />
+              <div className="h-12 w-full rounded-xl bg-secondary/60" />
+              <div className="h-12 w-full rounded-xl bg-secondary/60" />
+            </div>
+          ))}
+          {isOffline && (
+            <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground pt-2">
+              <WifiOff className="h-3.5 w-3.5 text-destructive" />
+              Sin conexión · buscando copia guardada en tu dispositivo...
+            </div>
+          )}
+        </main>
       </div>
     );
   }
@@ -752,14 +790,27 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
     ? boardsMap.get(currentEntry.tacticalBoardId)
     : undefined;
 
+  const isZeroScrollFocus =
+    !lockBlockedMessage &&
+    stage === "active" &&
+    viewMode === "focus" &&
+    entries.length > 0 &&
+    session.type !== "running";
+
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
-      {/* Calm Minimal Top Bar (with PWA safe-area top padding) */}
+    <div
+      className={`min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden ${
+        isZeroScrollFocus
+          ? "mobile-landscape:h-[100dvh] mobile-landscape:min-h-0 mobile-landscape:overflow-hidden"
+          : ""
+      }`}
+    >
+      {/* Calm Minimal Top Bar (solid opaque to avoid iOS PWA top blur + ultra-slim landscape mode) */}
       <header
-        className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md px-4 pb-3"
-        style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}
+        className="sticky top-0 z-30 border-b border-border bg-background px-4 pb-3 mobile-landscape:pb-1.5 pwa-landscape-safe-x"
+        style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.5rem)" }}
       >
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
+        <div className="max-w-3xl landscape-wide:max-w-6xl mx-auto flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {mode === "coach" && (
@@ -770,7 +821,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                       await releaseLock();
                       router.back();
                     }}
-                    className="h-8 px-3"
+                    className="h-8 px-3 mobile-landscape:h-7 mobile-landscape:px-2.5"
                   />
                   <span className="h-2 w-2 rounded-full bg-brand-accent shrink-0" />
                   <span className="truncate">
@@ -785,9 +836,11 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                   label="Salir"
                   onClick={async () => {
                     await releaseLock();
-                    router.push("/hoy");
+                    router.push(
+                      profile?.role === "client" ? "/hoy" : "/coach/mi-entreno"
+                    );
                   }}
-                  className="h-8 px-3"
+                  className="h-8 px-3 mobile-landscape:h-7 mobile-landscape:px-2.5"
                 />
               )}
               {isOffline && (
@@ -797,15 +850,54 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
               )}
             </div>
             {mode === "coach" && stage === "active" && (
-              <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+              <div className="text-[11px] text-muted-foreground mt-0.5 truncate mobile-landscape:hidden">
                 Perfil del alumno bloqueado (sin colisión)
               </div>
             )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Compact Enfoque/Lista switcher in mobile-landscape header to save vertical space */}
+            {stage === "active" && entries.length > 0 && (
+              <div className="hidden mobile-landscape:inline-flex items-center p-0.5 rounded-lg bg-secondary border border-border">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("focus")}
+                  className="px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                  style={{
+                    backgroundColor:
+                      viewMode === "focus" ? "var(--card)" : "transparent",
+                    color:
+                      viewMode === "focus"
+                        ? "var(--foreground)"
+                        : "var(--muted-foreground)",
+                  }}
+                >
+                  <Target className="h-3 w-3" />
+                  {activeIndex + 1}/{entries.length}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("full")}
+                  className="px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                  style={{
+                    backgroundColor:
+                      viewMode === "full" ? "var(--card)" : "transparent",
+                    color:
+                      viewMode === "full"
+                        ? "var(--foreground)"
+                        : "var(--muted-foreground)",
+                  }}
+                >
+                  <List className="h-3 w-3" />
+                  Lista
+                </button>
+              </div>
+            )}
+
             {stage === "active" && (
-              <span className="text-sm font-bold tabular-metrics">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-bold tabular-metrics">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent animate-pulse" />
                 {formatClock(elapsedSec)}
               </span>
             )}
@@ -813,24 +905,42 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
               <Button
                 size="sm"
                 onClick={() => setStage("review")}
-                className="rounded-full text-xs font-bold uppercase tracking-wider h-8 px-3.5 whitespace-nowrap"
+                className="rounded-full text-xs font-bold uppercase tracking-wider h-8 mobile-landscape:h-7 px-3.5 mobile-landscape:px-3 whitespace-nowrap"
               >
-                Revisar y cerrar
+                <span className="sm:hidden">Cerrar</span>
+                <span className="hidden sm:inline">Revisar y cerrar</span>
               </Button>
             )}
           </div>
         </div>
+        {/* Live session progress bar */}
+        {stage === "active" && summaryStats.totalSets > 0 && (
+          <div className="absolute bottom-0 inset-x-0 h-[2px] bg-secondary">
+            <div
+              className="h-full bg-brand-accent transition-all duration-300"
+              style={{
+                width: `${Math.round(
+                  (summaryStats.completedSets / summaryStats.totalSets) * 100
+                )}%`,
+              }}
+            />
+          </div>
+        )}
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 pt-5 pb-36 space-y-5">
+      <main
+        className={`flex-1 max-w-3xl landscape-wide:max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pwa-landscape-safe-x ${
+          isZeroScrollFocus
+            ? "pb-36 landscape-wide:pb-8 mobile-landscape:min-h-0 mobile-landscape:overflow-hidden mobile-landscape:pt-2 mobile-landscape:pb-2 mobile-landscape:flex mobile-landscape:flex-col"
+            : stage === "active" && viewMode === "focus"
+            ? "pb-36 landscape-wide:pb-8 mobile-landscape:pt-3 space-y-5 mobile-landscape:space-y-3"
+            : "pb-36 mobile-landscape:pt-3 mobile-landscape:pb-20 space-y-5 mobile-landscape:space-y-3"
+        }`}
+      >
         {lockBlockedMessage && (
-          <div className="rounded-2xl border border-border bg-card p-6 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-brand-accent">
-              <span className="h-2 w-2 rounded-full bg-brand-accent" />
-              Sesión en curso
-            </div>
-            <h1 className="font-display text-2xl font-extrabold uppercase">
+          <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-3">
+            <h1 className="font-display text-2xl font-extrabold uppercase tracking-tight">
               {session.title}
             </h1>
             <p className="text-sm text-muted-foreground leading-relaxed">
@@ -840,117 +950,140 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
           </div>
         )}
 
-        {/* STAGE 1: PREVIEW */}
-        {!lockBlockedMessage && stage === "preview" && (
-          <div className="space-y-6 pb-6">
-            <div className="space-y-2 border-b border-border pb-5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold uppercase tracking-widest text-brand-accent">
-                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent shrink-0" />
-                <span>{session.date}</span>
-                {session.estimatedMinutes ? (
-                  <span>· {session.estimatedMinutes} min</span>
-                ) : null}
-                {session.focusTags.length > 0 ? (
-                  <span>· {session.focusTags.join(", ")}</span>
-                ) : null}
-              </div>
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight leading-none break-words">
-                {session.title}
-              </h1>
-              {session.coachNotes && (
-                <p className="text-sm text-muted-foreground leading-relaxed pt-1">
-                  {session.coachNotes}
-                </p>
-              )}
-            </div>
+        {/* STAGE 1: PREVIEW (Modernized Hero + Block Cards) */}
+        {!lockBlockedMessage && stage === "preview" && (() => {
+          const previewBlocks = flattenSessionBlocks(session.phases).filter(
+            (b) => b.items.length > 0
+          );
+          const totalItems = previewBlocks.reduce(
+            (acc, b) => acc + b.items.length,
+            0
+          );
+          return (
+            <div className="space-y-4 sm:space-y-5 pb-6">
+              <div className="rounded-2xl border border-border bg-card p-4 sm:p-6 space-y-3.5">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none break-words">
+                  {session.title}
+                </h1>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                  <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-muted-foreground tabular-metrics">
+                    {session.date}
+                  </span>
+                  {session.estimatedMinutes ? (
+                    <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-foreground tabular-metrics">
+                      {session.estimatedMinutes} min
+                    </span>
+                  ) : null}
+                  {totalItems > 0 && (
+                    <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-foreground tabular-metrics">
+                      {previewBlocks.length} bloque(s) · {totalItems} ítem(s)
+                    </span>
+                  )}
+                  {session.focusTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full border border-brand-accent/30 bg-brand-accent/10 px-2.5 py-0.5 text-brand-accent"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+                {session.coachNotes && (
+                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed rounded-xl bg-secondary/35 border border-border px-3.5 py-2.5">
+                    {session.coachNotes}
+                  </p>
+                )}
 
-            {/* Block Breakdown Preview */}
-            <div className="space-y-4">
-              {flattenSessionBlocks(session.phases)
-                .filter((b) => b.items.length > 0)
-                .map((blk) => (
-                  <div
-                    key={blk.id}
-                    className="rounded-2xl border border-border bg-card p-4 space-y-2"
-                  >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-brand-accent">
-                        {blk.name}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {BLOCK_FORMAT_LABELS[blk.format]}
-                      </span>
-                    </div>
-                    <div className="divide-y divide-border">
-                      {blk.items.map((it) => {
-                        const ex = it.exerciseId
-                          ? exercisesMap.get(it.exerciseId)
-                          : undefined;
-                        const thumb = ex?.youtubeVideoId
-                          ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
-                          : ex?.fallbackMediaUrl;
-                        const s0 = it.sets[0];
-                        return (
-                          <div
-                                key={it.id}
-                                className="py-2.5 flex items-center gap-3"
-                              >
-                                {it.itemType === "exercise" && (
-                                  <div className="w-16 aspect-video rounded-lg overflow-hidden border border-border bg-secondary shrink-0">
-                                    {thumb ? (
-                                      // eslint-disable-next-line @next/next/no-img-element
-                                      <img
-                                        src={thumb}
-                                        alt={it.exerciseNameSnapshot}
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      <BrandMediaPlaceholder compact />
-                                    )}
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-sm font-semibold truncate">
-                                    {it.exerciseNameSnapshot}
-                                  </div>
-                                  <div className="text-xs text-muted-foreground tabular-metrics">
-                                    {it.itemType === "tactical_board"
-                                      ? "Pizarra táctica interactiva"
-                                      : `${it.sets.length} series${
-                                          s0?.targetReps
-                                            ? ` × ${s0.targetReps}`
-                                            : ""
-                                        }${
-                                          s0?.targetWeight
-                                            ? ` · ${s0.targetWeight} kg`
-                                            : ""
-                                        }${
-                                          s0?.targetTimeSec
-                                            ? ` · ${s0.targetTimeSec}s`
-                                            : ""
-                                        }`}
-                                  </div>
+                <Button
+                  onClick={handleStartSession}
+                  className="w-full rounded-full h-11 text-xs font-extrabold uppercase tracking-widest gap-2"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  {elapsedSec > 0
+                    ? "Reanudar entrenamiento"
+                    : mode === "coach"
+                    ? "Iniciar registro presencial en vivo"
+                    : "Iniciar entrenamiento"}
+                </Button>
+              </div>
+
+              {/* Block Breakdown Preview */}
+              {previewBlocks.length > 0 && (
+                <div className="grid grid-cols-1 landscape-wide:grid-cols-2 gap-3.5">
+                  {previewBlocks.map((blk) => (
+                    <div
+                      key={blk.id}
+                      className="rounded-2xl border border-border bg-card overflow-hidden"
+                    >
+                      <div className="px-4 py-2.5 border-b border-border bg-secondary/20 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-brand-accent truncate">
+                          {blk.name}
+                        </span>
+                        <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                          {BLOCK_FORMAT_LABELS[blk.format]}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-border px-4">
+                        {blk.items.map((it) => {
+                          const ex = it.exerciseId
+                            ? exercisesMap.get(it.exerciseId)
+                            : undefined;
+                          const thumb = ex?.youtubeVideoId
+                            ? getYouTubeThumbnailUrl(ex.youtubeVideoId)
+                            : ex?.fallbackMediaUrl;
+                          const s0 = it.sets[0];
+                          return (
+                            <div
+                              key={it.id}
+                              className="py-2.5 flex items-center gap-3"
+                            >
+                              {it.itemType === "exercise" && (
+                                <div className="w-14 aspect-video rounded-lg overflow-hidden border border-border bg-secondary shrink-0">
+                                  {thumb ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={thumb}
+                                      alt={it.exerciseNameSnapshot}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <BrandMediaPlaceholder compact />
+                                  )}
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-semibold truncate">
+                                  {it.exerciseNameSnapshot}
+                                </div>
+                                <div className="text-xs text-muted-foreground tabular-metrics">
+                                  {it.itemType === "tactical_board"
+                                    ? "Pizarra táctica interactiva"
+                                    : `${it.sets.length} series${
+                                        s0?.targetReps
+                                          ? ` × ${s0.targetReps}`
+                                          : ""
+                                      }${
+                                        s0?.targetWeight
+                                          ? ` · ${s0.targetWeight} kg`
+                                          : ""
+                                      }${
+                                        s0?.targetTimeSec
+                                          ? ` · ${s0.targetTimeSec}s`
+                                          : ""
+                                      }`}
                                 </div>
                               </div>
-                            );
-                          })}
-                        </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                ))}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-
-            <Button
-              onClick={handleStartSession}
-              className="w-full rounded-full h-12 text-xs font-extrabold uppercase tracking-widest"
-            >
-              {elapsedSec > 0
-                ? "Reanudar entrenamiento"
-                : mode === "coach"
-                ? "Iniciar registro presencial en vivo"
-                : "Iniciar entrenamiento"}
-            </Button>
-          </div>
-        )}
+          );
+        })()}
 
         {/* STAGE 2: RUNNING ACTUALS CARD (Prescripto vs. Real) */}
         {!lockBlockedMessage &&
@@ -1163,9 +1296,15 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
 
         {/* STAGE 2: ACTIVE WORKOUT (DUAL VIEW: FOCUS <-> FULL ROUTINE) */}
         {!lockBlockedMessage && stage === "active" && entries.length > 0 && (
-          <div className="space-y-4">
-            {/* Dual View Switcher */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-secondary border border-border">
+          <div
+            className={`space-y-4 mobile-landscape:space-y-2 ${
+              isZeroScrollFocus
+                ? "mobile-landscape:flex-1 mobile-landscape:min-h-0 mobile-landscape:flex mobile-landscape:flex-col"
+                : ""
+            }`}
+          >
+            {/* Dual View Switcher (hidden in mobile-landscape where it lives in the compact top bar) */}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-secondary border border-border mobile-landscape:hidden">
               <button
                 type="button"
                 onClick={() => setViewMode("focus")}
@@ -1205,290 +1344,446 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
             </div>
 
             {viewMode === "focus" && currentEntry && currentMeta ? (
-              /* FOCUS VIEW (Step-by-step) */
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs uppercase tracking-wider text-muted-foreground">
-                    <span className="text-brand-accent font-semibold">
-                      {currentMeta.blockName} · {activeIndex + 1} de{" "}
-                      {entries.length}
-                    </span>
-                    <span>{currentMeta.blockFormat}</span>
-                  </div>
-                  <h2 className="font-display text-3xl font-extrabold uppercase tracking-tight leading-none">
-                    {currentEntry.exerciseNameSnapshot}
-                  </h2>
-                  {currentEntry.exerciseId &&
-                    lastLoads[currentEntry.exerciseId] && (
-                      <div className="text-xs text-muted-foreground tabular-metrics">
-                        Última marca real: {lastLoads[currentEntry.exerciseId]}
-                      </div>
+              /* FOCUS VIEW — Zero-scroll 2-column cockpit in mobile-landscape (Left: Exercise + Media + Timers | Right: Quick Strip + Sets + Nav) */
+              <div className="space-y-4 landscape-wide:grid landscape-wide:grid-cols-12 landscape-wide:gap-5 mobile-landscape:gap-3 landscape-wide:space-y-0 landscape-wide:items-start mobile-landscape:flex-1 mobile-landscape:min-h-0 mobile-landscape:items-stretch">
+                {/* LEFT COLUMN: Exercise Info + Video/Board + Timers */}
+                <div className="space-y-3.5 mobile-landscape:space-y-0 landscape-wide:col-span-5 landscape-wide:sticky landscape-wide:top-16 mobile-landscape:static mobile-landscape:h-full mobile-landscape:min-h-0 mobile-landscape:flex mobile-landscape:flex-col mobile-landscape:gap-2">
+                  <div className="space-y-1 mobile-landscape:space-y-0.5 shrink-0">
+                    <div className="flex items-center justify-between text-xs mobile-landscape:text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <span className="text-brand-accent font-semibold truncate">
+                        {currentMeta.blockName} · {activeIndex + 1} de{" "}
+                        {entries.length}
+                      </span>
+                      <span className="shrink-0">{currentMeta.blockFormat}</span>
+                    </div>
+                    <h2 className="font-display text-3xl mobile-landscape:text-lg font-extrabold uppercase tracking-tight leading-none truncate">
+                      {currentEntry.exerciseNameSnapshot}
+                    </h2>
+                    {currentEntry.exerciseId &&
+                      lastLoads[currentEntry.exerciseId] && (
+                        <div className="text-xs mobile-landscape:text-[11px] text-muted-foreground tabular-metrics truncate">
+                          Última marca: {lastLoads[currentEntry.exerciseId]}
+                        </div>
+                      )}
+                    {currentEntry.notes && (
+                      <p className="text-xs text-muted-foreground border-l-2 border-brand-accent pl-2.5 py-0.5 mt-1 mobile-landscape:hidden">
+                        {currentEntry.notes}
+                      </p>
                     )}
-                  {currentEntry.notes && (
-                    <p className="text-xs text-muted-foreground border-l-2 border-brand-accent pl-2.5 py-0.5 mt-1">
-                      {currentEntry.notes}
-                    </p>
-                  )}
-                </div>
+                  </div>
 
-                {/* Video Guide or Tactical Board */}
-                {currentEntry.itemType === "tactical_board" && currentBoard ? (
-                  <TacticalBoardCanvas
-                    title={currentBoard.title}
-                    pitchType={currentBoard.pitchType}
-                    steps={currentBoard.steps}
-                    durationPerStepMs={currentBoard.durationPerStepMs}
-                    editable={false}
-                  />
-                ) : currentExercise ? (
-                  <YouTubeFacade
-                    videoId={currentExercise.youtubeVideoId}
-                    title={currentExercise.name}
-                    startSec={currentExercise.youtubeStartSec}
-                    endSec={currentExercise.youtubeEndSec}
-                    fallbackMediaUrl={currentExercise.fallbackMediaUrl}
-                    autoPlayWhenVisible={
-                      mode === "client" && (profile?.autoPlayVideos ?? true)
-                    }
-                  />
-                ) : null}
+                  {/* Video Guide or Tactical Board (auto-fitted inside landscape height) */}
+                  <div className="tactical-landscape-compact mobile-landscape:flex-1 mobile-landscape:min-h-0 mobile-landscape:overflow-hidden mobile-landscape:flex mobile-landscape:flex-col mobile-landscape:justify-center">
+                    {currentEntry.itemType === "tactical_board" && currentBoard ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-end">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setFullscreenBoard(currentBoard)}
+                            className="h-7 text-xs gap-1.5 rounded-full"
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" />
+                            Pantalla completa
+                          </Button>
+                        </div>
+                        <TacticalBoardCanvas
+                          title={currentBoard.title}
+                          sport={currentBoard.sport}
+                          pitchType={currentBoard.pitchType}
+                          steps={currentBoard.steps}
+                          durationPerStepMs={currentBoard.durationPerStepMs}
+                          editable={false}
+                        />
+                      </div>
+                    ) : currentExercise ? (
+                      <YouTubeFacade
+                        videoId={currentExercise.youtubeVideoId}
+                        title={currentExercise.name}
+                        startSec={currentExercise.youtubeStartSec}
+                        endSec={currentExercise.youtubeEndSec}
+                        fallbackMediaUrl={currentExercise.fallbackMediaUrl}
+                        autoPlayWhenVisible={
+                          mode === "client" && (profile?.autoPlayVideos ?? true)
+                        }
+                        className="mobile-landscape:max-h-[calc(100dvh-10.5rem)] mobile-landscape:w-auto mobile-landscape:mx-auto"
+                      />
+                    ) : null}
+                  </div>
 
-                {/* Optional Exercise / Interval Timer (for time-based sets or AMRAP/EMOM/Tabata) */}
-                {(currentEntry.sets[0]?.actualTimeSec ||
-                  currentMeta.blockTimeCapSec) && (
-                  <div className="rounded-xl border border-border bg-card px-4 py-3 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Timer className="h-4 w-4 text-brand-accent" />
-                      <div>
-                        <div className="text-xs uppercase tracking-wider text-muted-foreground">
-                          Cronómetro ejercicio
+                  {/* Optional Exercise / Interval Timer (for time-based sets or AMRAP/EMOM/Tabata) */}
+                  {(currentEntry.sets[0]?.actualTimeSec ||
+                    currentMeta.blockTimeCapSec) && (
+                    <div className="rounded-xl border border-border bg-card px-3.5 py-2.5 mobile-landscape:px-2.5 mobile-landscape:py-1.5 flex items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <Timer className="h-4 w-4 text-brand-accent shrink-0" />
+                        <div>
+                          <div className="text-[11px] mobile-landscape:text-[9px] uppercase tracking-wider text-muted-foreground">
+                            Cronómetro
+                          </div>
+                          <div className="text-lg mobile-landscape:text-sm font-black tabular-metrics leading-tight">
+                            {formatClock(
+                              exerciseTimerSec ||
+                                currentEntry.sets[0]?.actualTimeSec ||
+                                currentMeta.blockTimeCapSec ||
+                                30
+                            )}
+                          </div>
                         </div>
-                        <div className="text-lg font-black tabular-metrics">
-                          {formatClock(
-                            exerciseTimerSec ||
-                              currentEntry.sets[0]?.actualTimeSec ||
-                              currentMeta.blockTimeCapSec ||
-                              30
-                          )}
-                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            if (
+                              !exerciseTimerRunning &&
+                              exerciseTimerSec === 0
+                            ) {
+                              setExerciseTimerSec(
+                                currentEntry.sets[0]?.actualTimeSec ||
+                                  currentMeta.blockTimeCapSec ||
+                                  30
+                              );
+                            }
+                            setExerciseTimerRunning((r) => !r);
+                          }}
+                          className="rounded-full text-xs h-8 mobile-landscape:h-7 px-3"
+                        >
+                          {exerciseTimerRunning ? "Pausar" : "Iniciar"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setExerciseTimerRunning(false);
+                            setExerciseTimerSec(0);
+                          }}
+                          className="text-xs h-8 mobile-landscape:h-7 px-2.5"
+                        >
+                          Saltar
+                        </Button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                  )}
+
+                  {/* Inline Rest Timer Dock (Landscape-wide only — replaces fixed bottom bar so vertical space is maximized) */}
+                  <div className="hidden landscape-wide:flex items-center justify-between gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 mobile-landscape:px-2.5 mobile-landscape:py-1.5 shrink-0">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Descanso
+                      </div>
+                      <div
+                        className="text-xl mobile-landscape:text-base font-black tabular-metrics leading-none mt-0.5"
+                        style={{
+                          color:
+                            restRemainingSec > 0
+                              ? "var(--brand-accent)"
+                              : "var(--muted-foreground)",
+                        }}
+                      >
+                        {formatClock(restRemainingSec)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
                       <Button
                         type="button"
                         size="sm"
-                        onClick={() => {
-                          if (!exerciseTimerRunning && exerciseTimerSec === 0) {
-                            setExerciseTimerSec(
-                              currentEntry.sets[0]?.actualTimeSec ||
-                                currentMeta.blockTimeCapSec ||
-                                30
-                            );
-                          }
-                          setExerciseTimerRunning((r) => !r);
-                        }}
-                        className="rounded-full text-xs h-8 px-3"
+                        variant="outline"
+                        onClick={() =>
+                          setRestRemainingSec((s) => Math.max(0, s - 15))
+                        }
+                        className="text-xs h-8 mobile-landscape:h-7 px-2"
                       >
-                        {exerciseTimerRunning ? "Pausar" : "Iniciar"}
+                        -15s
                       </Button>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => {
-                          setExerciseTimerRunning(false);
-                          setExerciseTimerSec(0);
-                        }}
-                        className="text-xs h-8"
+                        onClick={() => setRestRemainingSec((s) => s + 15)}
+                        className="text-xs h-8 mobile-landscape:h-7 px-2"
                       >
-                        Saltar
+                        +15s
                       </Button>
+                      {restRemainingSec > 0 ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => setRestRemainingSec(0)}
+                          className="rounded-full text-xs font-bold h-8 mobile-landscape:h-7 px-3"
+                        >
+                          Saltar
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setRestRemainingSec(60)}
+                          className="rounded-full text-xs h-8 mobile-landscape:h-7 px-2.5 gap-1"
+                        >
+                          <Play className="h-3 w-3" /> 60s
+                        </Button>
+                      )}
                     </div>
                   </div>
-                )}
+                </div>
 
-                {/* Live Set Logging Table */}
-                <div className="rounded-2xl border border-border bg-card px-4 py-2">
-                  <div className="grid grid-cols-12 text-xs uppercase tracking-wider text-muted-foreground py-2 border-b border-border">
-                    <span className="col-span-2">Serie</span>
-                    <span className="col-span-4 text-center">Peso (kg)</span>
-                    <span className="col-span-4 text-center">
-                      {currentEntry.sets[0]?.actualTimeSec
-                        ? "Tiempo (s)"
-                        : "Reps"}
-                    </span>
-                    <span className="col-span-2 text-right">Ok</span>
-                  </div>
+                {/* RIGHT COLUMN: Quick Exercise Switcher + Live Sets Table + Navigation */}
+                <div className="space-y-3.5 mobile-landscape:space-y-0 landscape-wide:col-span-7 mobile-landscape:h-full mobile-landscape:min-h-0 mobile-landscape:flex mobile-landscape:flex-col mobile-landscape:gap-2">
+                  {/* Landscape Quick Exercise Switcher Strip */}
+                  {entries.length > 1 && (
+                    <div className="hidden landscape-wide:flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+                      {entries.map((ent, idx) => {
+                        const allDone =
+                          ent.sets.length > 0 &&
+                          ent.sets.every((st) => st.completed);
+                        const isCur = idx === activeIndex;
+                        return (
+                          <button
+                            key={ent.itemId}
+                            type="button"
+                            onClick={() => setActiveIndex(idx)}
+                            title={ent.exerciseNameSnapshot}
+                            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors shrink-0 max-w-[160px]"
+                            style={{
+                              backgroundColor: isCur
+                                ? "var(--brand-accent)"
+                                : allDone
+                                ? "var(--brand-accent-soft)"
+                                : "var(--card)",
+                              color: isCur
+                                ? "var(--brand-accent-fg)"
+                                : "var(--foreground)",
+                              borderColor: isCur
+                                ? "var(--brand-accent)"
+                                : allDone
+                                ? "var(--brand-accent-border)"
+                                : "var(--border)",
+                            }}
+                          >
+                            <span className="tabular-metrics font-bold">
+                              {idx + 1}.
+                            </span>
+                            <span className="truncate">
+                              {ent.exerciseNameSnapshot}
+                            </span>
+                            {allDone && !isCur && (
+                              <Check className="h-3 w-3 text-brand-accent shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                  {currentEntry.sets.map((s, sIdx) => {
-                    const prescribedRest =
-                      currentMeta.item.sets[sIdx]?.restSec ?? 60;
-                    const isTime = Boolean(s.actualTimeSec);
-                    return (
-                      <div
-                        key={s.setNumber}
-                        className="grid grid-cols-12 items-center gap-2 py-2.5 border-b border-border last:border-b-0"
-                      >
-                        <span className="col-span-2 text-xs font-bold tabular-metrics text-muted-foreground">
-                          S{s.setNumber}
-                        </span>
-                        <div className="col-span-4">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={s.actualWeight ?? ""}
-                            onChange={(e) =>
-                              updateLoggedSet(activeIndex, sIdx, {
-                                actualWeight: e.target.value
-                                  ? Number(e.target.value)
-                                  : null,
-                              })
-                            }
-                            placeholder="—"
-                            className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
-                          />
-                        </div>
-                        <div className="col-span-4">
-                          {isTime ? (
+                  {/* Live Set Logging Table */}
+                  <div className="rounded-2xl border border-border bg-card overflow-hidden mobile-landscape:flex-1 mobile-landscape:min-h-0 mobile-landscape:overflow-y-auto">
+                    <div className="grid grid-cols-12 text-[11px] mobile-landscape:text-[10px] font-bold uppercase tracking-wider text-muted-foreground px-3.5 py-2 mobile-landscape:py-1 bg-secondary/25 border-b border-border">
+                      <span className="col-span-2">Serie</span>
+                      <span className="col-span-4 text-center">Peso (kg)</span>
+                      <span className="col-span-4 text-center">
+                        {currentEntry.sets[0]?.actualTimeSec
+                          ? "Tiempo (s)"
+                          : "Reps"}
+                      </span>
+                      <span className="col-span-2 text-right">Ok</span>
+                    </div>
+
+                    {currentEntry.sets.map((s, sIdx) => {
+                      const prescribedRest =
+                        currentMeta.item.sets[sIdx]?.restSec ?? 60;
+                      const isTime = Boolean(s.actualTimeSec);
+                      const targetHint = [
+                        s.prescribedWeight ? `${s.prescribedWeight}kg` : "",
+                        s.prescribedReps ? `×${s.prescribedReps}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ");
+                      return (
+                        <div
+                          key={s.setNumber}
+                          className={`grid grid-cols-12 items-center gap-2 px-3.5 py-2.5 mobile-landscape:py-1.5 border-b border-border last:border-b-0 transition-colors ${
+                            s.completed ? "bg-brand-accent/8" : ""
+                          }`}
+                        >
+                          <div className="col-span-2 min-w-0">
+                            <span
+                              className={`text-xs font-bold tabular-metrics ${
+                                s.completed
+                                  ? "text-brand-accent"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              S{s.setNumber}
+                            </span>
+                            {targetHint && (
+                              <div className="text-[10px] text-muted-foreground tabular-metrics truncate mobile-landscape:hidden">
+                                {targetHint}
+                              </div>
+                            )}
+                          </div>
+                          <div className="col-span-4">
                             <input
                               type="number"
-                              value={s.actualTimeSec ?? ""}
+                              step="0.5"
+                              value={s.actualWeight ?? ""}
                               onChange={(e) =>
                                 updateLoggedSet(activeIndex, sIdx, {
-                                  actualTimeSec: e.target.value
+                                  actualWeight: e.target.value
                                     ? Number(e.target.value)
                                     : null,
                                 })
                               }
+                              placeholder="—"
                               className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
                             />
-                          ) : (
-                            <input
-                              value={s.actualReps ?? ""}
-                              onChange={(e) =>
-                                updateLoggedSet(activeIndex, sIdx, {
-                                  actualReps: e.target.value,
-                                })
+                          </div>
+                          <div className="col-span-4">
+                            {isTime ? (
+                              <input
+                                type="number"
+                                value={s.actualTimeSec ?? ""}
+                                onChange={(e) =>
+                                  updateLoggedSet(activeIndex, sIdx, {
+                                    actualTimeSec: e.target.value
+                                      ? Number(e.target.value)
+                                      : null,
+                                  })
+                                }
+                                className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
+                              />
+                            ) : (
+                              <input
+                                value={s.actualReps ?? ""}
+                                onChange={(e) =>
+                                  updateLoggedSet(activeIndex, sIdx, {
+                                    actualReps: e.target.value,
+                                  })
+                                }
+                                placeholder="Reps"
+                                className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
+                              />
+                            )}
+                          </div>
+                          <div className="col-span-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateLoggedSet(
+                                  activeIndex,
+                                  sIdx,
+                                  { completed: !s.completed },
+                                  !s.completed ? prescribedRest : null
+                                )
                               }
-                              placeholder="Reps"
-                              className="w-full rounded-lg border border-input bg-secondary px-2 py-1.5 text-center text-sm font-bold tabular-metrics"
-                            />
-                          )}
+                              aria-label={`Marcar serie ${s.setNumber}`}
+                              className="h-9 w-9 rounded-full flex items-center justify-center transition-colors"
+                              style={{
+                                backgroundColor: s.completed
+                                  ? "var(--brand-accent)"
+                                  : "transparent",
+                                color: s.completed
+                                  ? "var(--brand-accent-fg)"
+                                  : "var(--muted-foreground)",
+                                border: s.completed
+                                  ? "1.5px solid var(--brand-accent)"
+                                  : "1.5px solid var(--input)",
+                              }}
+                            >
+                              <Check className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="col-span-2 flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateLoggedSet(
-                                activeIndex,
-                                sIdx,
-                                { completed: !s.completed },
-                                !s.completed ? prescribedRest : null
-                              )
-                            }
-                            aria-label={`Marcar serie ${s.setNumber}`}
-                            className="h-9 w-9 rounded-full flex items-center justify-center transition-colors"
-                            style={{
-                              backgroundColor: s.completed
-                                ? "var(--brand-accent)"
-                                : "transparent",
-                              color: s.completed
-                                ? "var(--brand-accent-fg)"
-                                : "var(--muted-foreground)",
-                              border: s.completed
-                                ? "1.5px solid var(--brand-accent)"
-                                : "1.5px solid var(--input)",
-                            }}
-                          >
-                            <Check className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 1-Tap Complete Next Set -> Auto Rest */}
+                  {(() => {
+                    const nextIdx = currentEntry.sets.findIndex(
+                      (st) => !st.completed
                     );
-                  })}
-                </div>
-
-                {/* 1-Tap Complete Next Set -> Auto Rest */}
-                {(() => {
-                  const nextIdx = currentEntry.sets.findIndex(
-                    (st) => !st.completed
-                  );
-                  if (nextIdx < 0) return null;
-                  const nextSet = currentEntry.sets[nextIdx];
-                  const restSec =
-                    currentMeta.item.sets[nextIdx]?.restSec ?? 60;
-                  return (
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        updateLoggedSet(
-                          activeIndex,
-                          nextIdx,
-                          { completed: true },
-                          restSec
-                        );
-                      }}
-                      className="w-full rounded-full font-bold uppercase tracking-wider h-11 text-xs"
-                    >
-                      Completar serie {nextSet.setNumber} → Descanso ({restSec}s)
-                    </Button>
-                  );
-                })()}
-
-                {/* Prev / Substitute / Next Bar */}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={activeIndex <= 0}
-                    onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
-                    className="gap-1"
-                  >
-                    <ChevronLeft className="h-4 w-4" /> Anterior
-                  </Button>
-
-                  {currentExercise &&
-                    currentExercise.alternativeExerciseIds.length > 0 && (
+                    if (nextIdx < 0) return null;
+                    const nextSet = currentEntry.sets[nextIdx];
+                    const restSec =
+                      currentMeta.item.sets[nextIdx]?.restSec ?? 60;
+                    return (
                       <Button
                         type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setSubstituteEntryIdx(activeIndex)}
-                        className="text-xs gap-1.5"
+                        onClick={() => {
+                          updateLoggedSet(
+                            activeIndex,
+                            nextIdx,
+                            { completed: true },
+                            restSec
+                          );
+                        }}
+                        className="w-full rounded-full font-bold uppercase tracking-wider h-11 mobile-landscape:h-8 text-xs shrink-0"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" /> Alternativa
+                        Completar serie {nextSet.setNumber} → Descanso ({restSec}s)
+                      </Button>
+                    );
+                  })()}
+
+                  {/* Prev / Substitute / Next Bar */}
+                  <div className="flex items-center justify-between gap-2 pt-1 mobile-landscape:pt-0 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={activeIndex <= 0}
+                      onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                      className="gap-1 mobile-landscape:h-8"
+                    >
+                      <ChevronLeft className="h-4 w-4" /> Anterior
+                    </Button>
+
+                    {currentExercise &&
+                      currentExercise.alternativeExerciseIds.length > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setSubstituteEntryIdx(activeIndex)}
+                          className="text-xs gap-1.5 mobile-landscape:h-8"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" /> Alternativa
+                        </Button>
+                      )}
+
+                    {activeIndex < entries.length - 1 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() =>
+                          setActiveIndex((i) =>
+                            Math.min(entries.length - 1, i + 1)
+                          )
+                        }
+                        className="gap-1 rounded-full px-4 font-bold mobile-landscape:h-8"
+                      >
+                        Siguiente <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setStage("review")}
+                        className="rounded-full px-4 font-bold uppercase mobile-landscape:h-8"
+                      >
+                        Revisar cierre
                       </Button>
                     )}
-
-                  {activeIndex < entries.length - 1 ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() =>
-                        setActiveIndex((i) =>
-                          Math.min(entries.length - 1, i + 1)
-                        )
-                      }
-                      className="gap-1 rounded-full px-4 font-bold"
-                    >
-                      Siguiente <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setStage("review")}
-                      className="rounded-full px-4 font-bold uppercase"
-                    >
-                      Revisar cierre
-                    </Button>
-                  )}
+                  </div>
                 </div>
               </div>
             ) : (
-              /* FULL ROUTINE VIEW (Same live weight/reps logging + rest timer!) */
-              <div className="space-y-4">
+              /* FULL ROUTINE VIEW (2-column grid in landscape-wide + same live logging & rest timer!) */
+              <div className="space-y-4 landscape-wide:grid landscape-wide:grid-cols-2 landscape-wide:gap-4 landscape-wide:space-y-0 landscape-wide:items-start">
                 {entries.map((entry, eIdx) => {
                   const meta = flatMeta[eIdx];
                   const ex = entry.exerciseId
@@ -1518,6 +1813,17 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {board && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setFullscreenBoard(board)}
+                              className="h-7 text-xs gap-1"
+                            >
+                              <Maximize2 className="h-3.5 w-3.5" /> Pantalla completa
+                            </Button>
+                          )}
                           {ex && (ex.youtubeVideoId || ex.fallbackMediaUrl) && (
                             <Button
                               type="button"
@@ -1546,6 +1852,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                       {board && (
                         <TacticalBoardCanvas
                           title={board.title}
+                          sport={board.sport}
                           pitchType={board.pitchType}
                           steps={board.steps}
                           durationPerStepMs={board.durationPerStepMs}
@@ -1634,19 +1941,24 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
 
         {/* STAGE 3: PRE-FINISH REVIEW & CONFIRMATION */}
         {!lockBlockedMessage && stage === "review" && (
-          <div className="space-y-5">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-widest text-brand-accent">
-                Confirmación previa al cierre
+          <div className="space-y-4 sm:space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
+                  RESUMEN DE LA SESIÓN
+                </h1>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Revisa tus marcas antes de cerrar definitivamente.
+                </p>
               </div>
-              <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-                RESUMEN DE LA SESIÓN
-              </h1>
-              <p className="text-xs text-muted-foreground mt-1">
-                Revisá los datos registrados antes de completar definitivamente.
-                Una vez cerrada, las series quedan inmutables (podrás agregar
-                notas posteriores en tu historial).
-              </p>
+              {summaryStats.totalSets > 0 && (
+                <span className="rounded-full border border-brand-accent/40 bg-brand-accent/15 px-3 py-1 text-xs font-black text-brand-accent tabular-metrics shrink-0">
+                  {Math.round(
+                    (summaryStats.completedSets / summaryStats.totalSets) * 100
+                  )}
+                  %
+                </span>
+              )}
             </div>
 
             {/* Clean Telemetry Strip */}
@@ -1725,7 +2037,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 rows={3}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Escribí libremente cómo sentiste la sesión..."
+                placeholder="Escribe libremente cómo sentiste la sesión..."
                 className="w-full rounded-xl border border-input bg-secondary/50 px-3 py-2 text-sm"
               />
             </div>
@@ -1752,19 +2064,25 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
         )}
       </main>
 
-      {/* Persistent Rest Timer Bar (Visible in BOTH active views) */}
+      {/* Persistent Rest Timer Bar (Hidden in landscape-wide Focus view where it lives in the left cockpit column) */}
       {stage === "active" && (
         <div
-          className="fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur-md px-4 py-3"
-          style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
+          className={`fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card px-4 pt-3 mobile-landscape:pt-1.5 pwa-landscape-safe-x ${
+            viewMode === "focus" && entries.length > 0
+              ? "landscape-wide:hidden"
+              : ""
+          }`}
+          style={{
+            paddingBottom: "max(0.625rem, env(safe-area-inset-bottom, 0px))",
+          }}
         >
-          <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+          <div className="max-w-3xl landscape-wide:max-w-6xl mx-auto flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs uppercase tracking-wider text-muted-foreground">
+              <div className="text-xs mobile-landscape:text-[10px] uppercase tracking-wider text-muted-foreground">
                 Descanso
               </div>
               <div
-                className="text-2xl font-black tabular-metrics leading-none mt-0.5"
+                className="text-2xl mobile-landscape:text-lg font-black tabular-metrics leading-none mt-0.5"
                 style={{
                   color:
                     restRemainingSec > 0
@@ -1784,7 +2102,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 onClick={() =>
                   setRestRemainingSec((s) => Math.max(0, s - 15))
                 }
-                className="text-xs h-9"
+                className="text-xs h-9 mobile-landscape:h-8"
               >
                 -15s
               </Button>
@@ -1793,7 +2111,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                 size="sm"
                 variant="outline"
                 onClick={() => setRestRemainingSec((s) => s + 15)}
-                className="text-xs h-9"
+                className="text-xs h-9 mobile-landscape:h-8"
               >
                 +15s
               </Button>
@@ -1802,7 +2120,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                   type="button"
                   size="sm"
                   onClick={() => setRestRemainingSec(0)}
-                  className="rounded-full text-xs font-bold h-9 px-4"
+                  className="rounded-full text-xs font-bold h-9 mobile-landscape:h-8 px-4"
                 >
                   Saltar
                 </Button>
@@ -1812,7 +2130,7 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                   size="sm"
                   variant="outline"
                   onClick={() => setRestRemainingSec(60)}
-                  className="rounded-full text-xs h-9 px-3 gap-1"
+                  className="rounded-full text-xs h-9 mobile-landscape:h-8 px-3 gap-1"
                 >
                   <Play className="h-3 w-3" /> 60s
                 </Button>
@@ -1820,6 +2138,15 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Fullscreen Tactical Board Viewer */}
+      {fullscreenBoard && (
+        <TacticalBoardViewerModal
+          board={fullscreenBoard}
+          initialFullscreen
+          onClose={() => setFullscreenBoard(null)}
+        />
       )}
 
       {/* Video Modal for Full-Routine View */}

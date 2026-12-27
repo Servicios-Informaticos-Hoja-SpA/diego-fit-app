@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
-import { Play } from "lucide-react";
+import { Play, SlidersHorizontal } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import {
@@ -10,6 +9,7 @@ import {
   YouTubeFacade,
 } from "@/components/media/YouTubeFacade";
 import { Button } from "@/components/ui/button";
+import { useCoachParameters } from "@/hooks/useCoachParameters";
 import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
@@ -22,16 +22,15 @@ import {
   ListCardSkeleton,
 } from "@/components/ui/Skeletons";
 import { useToast } from "@/components/ui/ToastProvider";
-import { getFirebaseDb } from "@/lib/firebase/client";
+import {
+  invalidateCache,
+  loadCoachExercisesCached,
+} from "@/lib/cache/client-cache";
 import {
   extractYouTubeVideoId,
   getYouTubeThumbnailUrl,
 } from "@/lib/media/youtube";
 import {
-  CATEGORY_LABELS,
-  EQUIPMENT_LABELS,
-  METRIC_LABELS,
-  MUSCLE_LABELS,
   type EquipmentType,
   type ExerciseCategory,
   type ExerciseDoc,
@@ -53,6 +52,16 @@ interface SearchResponse {
 export default function CoachExerciseLibraryPage() {
   const { profile, getIdToken } = useAuth();
   const toast = useToast();
+  const {
+    visibleMuscles,
+    visibleEquipment,
+    visibleCategories,
+    visibleMetricTypes,
+    muscleLabel,
+    equipmentLabel,
+    categoryLabel,
+    metricLabel,
+  } = useCoachParameters();
   const isMaster = profile?.role === "master";
 
   const [items, setItems] = useState<ExerciseDoc[]>([]);
@@ -91,6 +100,12 @@ export default function CoachExerciseLibraryPage() {
   const [scopeFilter, setScopeFilter] = useState<"all" | "global" | "personal">(
     "all"
   );
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const activeFilterCount =
+    (muscle ? 1 : 0) +
+    (equipment ? 1 : 0) +
+    (metricType ? 1 : 0) +
+    (scopeFilter !== "all" ? 1 : 0);
 
   // Create/Edit panel
   const [showForm, setShowForm] = useState(false);
@@ -123,76 +138,62 @@ export default function CoachExerciseLibraryPage() {
   );
 
   const triggerReload = useCallback(() => {
+    if (profile) invalidateCache(`exercises:${profile.uid}`);
     setReloadTick((n) => n + 1);
-  }, []);
+  }, [profile]);
 
   const executeSearch = useCallback(
     async (includeExternal = false): Promise<SearchResponse | null> => {
       if (!profile) return null;
 
-      try {
-        const token = await getIdToken();
-        if (token) {
-          const params = new URLSearchParams({
-            scope: scopeFilter,
-            page: String(page),
-            limit: String(pageLimit),
-          });
-          if (q.trim()) params.set("q", q.trim());
-          if (muscle) params.set("muscle", muscle);
-          if (equipment) params.set("equipment", equipment);
-          if (metricType) params.set("metricType", metricType);
-          if (includeExternal) params.set("includeExternal", "true");
+      // External API Ninjas lookup goes through the server route
+      if (includeExternal) {
+        try {
+          const token = await getIdToken();
+          if (token) {
+            const params = new URLSearchParams({
+              scope: scopeFilter,
+              page: String(page),
+              limit: String(pageLimit),
+              includeExternal: "true",
+            });
+            if (q.trim()) params.set("q", q.trim());
+            if (muscle) params.set("muscle", muscle);
+            if (equipment) params.set("equipment", equipment);
+            if (metricType) params.set("metricType", metricType);
 
-          const res = await fetch(
-            `/api/exercises/search?${params.toString()}`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
+            const res = await fetch(
+              `/api/exercises/search?${params.toString()}`,
+              {
+                headers: { Authorization: `Bearer ${token}` },
+              }
+            );
+            if (res.ok) {
+              const data = (await res.json()) as SearchResponse;
+              if (data.newlyImportedCount > 0) {
+                invalidateCache(`exercises:${profile.uid}`);
+              }
+              return data;
             }
-          );
-          if (res.ok) {
-            return (await res.json()) as SearchResponse;
           }
+        } catch {
+          // Fall through to local cached catalog
         }
-      } catch {
-        // Fall through to direct Firestore client query below
       }
 
-      // Direct Firestore fallback (always works with published firestore.rules)
+      // Fast cached local catalog (shared with /coach/plantillas and /coach/alumnos/[clientId])
       try {
-        const db = getFirebaseDb();
-        const queries = [];
-        if (scopeFilter === "all" || scopeFilter === "global") {
-          queries.push(
-            getDocs(
-              query(collection(db, "exercises"), where("scope", "==", "global"))
-            )
-          );
-        }
-        if (scopeFilter === "all" || scopeFilter === "personal") {
-          queries.push(
-            getDocs(
-              query(
-                collection(db, "exercises"),
-                where("ownerCoachId", "==", profile.uid)
-              )
-            )
-          );
-        }
-
-        const snaps = await Promise.all(queries);
-        const byId = new Map<string, ExerciseDoc>();
-        for (const snap of snaps) {
-          for (const d of snap.docs) {
-            const raw = d.data() as Omit<ExerciseDoc, "id">;
-            if (raw.archived) continue;
-            if (scopeFilter === "personal" && raw.scope !== "personal") continue;
-            byId.set(d.id, { ...raw, id: d.id });
+        const allExercises = await loadCoachExercisesCached(profile.uid);
+        const scoped = allExercises.filter((ex) => {
+          if (scopeFilter === "global") return ex.scope === "global";
+          if (scopeFilter === "personal") {
+            return ex.scope === "personal" && ex.ownerCoachId === profile.uid;
           }
-        }
+          return true;
+        });
 
         const qLower = q.trim().toLowerCase();
-        const filtered = Array.from(byId.values()).filter((ex) => {
+        const filtered = scoped.filter((ex) => {
           if (muscle && ex.primaryMuscle !== muscle) return false;
           if (equipment && !ex.equipment.includes(equipment)) return false;
           if (metricType && ex.defaultMetricType !== metricType) return false;
@@ -203,17 +204,6 @@ export default function CoachExerciseLibraryPage() {
             if (!hay.includes(qLower)) return false;
           }
           return true;
-        });
-
-        filtered.sort((a, b) => {
-          const aHasMedia = Boolean(a.youtubeVideoId || a.fallbackMediaUrl)
-            ? 1
-            : 0;
-          const bHasMedia = Boolean(b.youtubeVideoId || b.fallbackMediaUrl)
-            ? 1
-            : 0;
-          if (aHasMedia !== bHasMedia) return bHasMedia - aHasMedia;
-          return a.name.localeCompare(b.name, "es");
         });
 
         const limit = pageLimit;
@@ -229,7 +219,7 @@ export default function CoachExerciseLibraryPage() {
           limit,
           totalPages: pages,
           newlyImportedCount: 0,
-          externalApiConfigured: false,
+          externalApiConfigured: true,
         };
       } catch {
         return null;
@@ -240,13 +230,11 @@ export default function CoachExerciseLibraryPage() {
 
   function goToPage(nextPage: number) {
     if (nextPage === page) return;
-    setLoading(true);
     setPage(nextPage);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function applyFilterChange(updater: () => void) {
-    setLoading(true);
     setPage(1);
     updater();
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "auto" });
@@ -451,17 +439,27 @@ export default function CoachExerciseLibraryPage() {
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="flex flex-col gap-4 lg:h-[calc(100dvh-4rem)]">
         {/* Header */}
-        <div className="shrink-0 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-            BIBLIOTECA DE EJERCICIOS
-          </h1>
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2.5 sm:gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
+              BIBLIOTECA
+              <span className="hidden sm:inline"> DE EJERCICIOS</span>
+            </h1>
+            <Button
+              size="sm"
+              onClick={showForm ? () => setShowForm(false) : openCreateForm}
+              className="sm:hidden rounded-full font-bold uppercase tracking-wider px-3.5 h-8 text-[11px] shrink-0"
+            >
+              {showForm ? "Cerrar" : "+ Nuevo"}
+            </Button>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-full border border-border bg-card p-1">
+            <div className="inline-flex rounded-full border border-border bg-card p-0.5 sm:p-1">
               <button
                 type="button"
                 onClick={() => setViewMode("grid")}
-                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold transition-colors ${
                   viewMode === "grid"
                     ? "bg-brand-accent text-black"
                     : "text-muted-foreground hover:text-foreground"
@@ -472,7 +470,7 @@ export default function CoachExerciseLibraryPage() {
               <button
                 type="button"
                 onClick={() => setViewMode("list")}
-                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold transition-colors ${
                   viewMode === "list"
                     ? "bg-brand-accent text-black"
                     : "text-muted-foreground hover:text-foreground"
@@ -484,15 +482,16 @@ export default function CoachExerciseLibraryPage() {
             {externalConfigured && (
               <Button
                 variant="outline"
+                size="sm"
                 onClick={handleExpandFromApi}
-                className="rounded-full text-xs font-semibold"
+                className="rounded-full text-[11px] sm:text-xs font-semibold h-8 sm:h-9 px-3"
               >
                 Ampliar catálogo
               </Button>
             )}
             <Button
               onClick={showForm ? () => setShowForm(false) : openCreateForm}
-              className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
+              className="hidden sm:inline-flex rounded-full font-bold uppercase tracking-wider px-5 h-10"
             >
               {showForm ? "Cerrar formulario" : "+ Nuevo ejercicio"}
             </Button>
@@ -506,7 +505,7 @@ export default function CoachExerciseLibraryPage() {
           size="lg"
           eyebrow={editing ? "Editar ejercicio" : "Biblioteca de ejercicios"}
           title={editing ? editing.name : "NUEVO EJERCICIO"}
-          subtitle="Configurá la ficha técnica, el equipamiento permitido y el video de YouTube no listado."
+          subtitle="Configura la ficha técnica, el equipamiento permitido y el video de YouTube no listado."
           footer={
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
               <Button
@@ -575,9 +574,9 @@ export default function CoachExerciseLibraryPage() {
                     }
                     className={FIELD_INPUT_CLASS}
                   >
-                    {Object.entries(MUSCLE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
+                    {visibleMuscles.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -592,9 +591,9 @@ export default function CoachExerciseLibraryPage() {
                     }
                     className={FIELD_INPUT_CLASS}
                   >
-                    {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
+                    {visibleCategories.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -611,9 +610,9 @@ export default function CoachExerciseLibraryPage() {
                     }
                     className={FIELD_INPUT_CLASS}
                   >
-                    {Object.entries(METRIC_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
+                    {visibleMetricTypes.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -626,9 +625,9 @@ export default function CoachExerciseLibraryPage() {
               description="Pesos libres, movilidad, funcional y bandas (sin máquinas ni poleas)."
             >
               <div className="flex flex-wrap gap-1.5">
-                {(Object.entries(EQUIPMENT_LABELS) as Array<
-                  [EquipmentType, string]
-                >).map(([k, label]) => {
+                {visibleEquipment.map((opt) => {
+                  const k = opt.key as EquipmentType;
+                  const label = opt.label;
                   const active = selectedEquipment.includes(k);
                   return (
                     <button
@@ -700,7 +699,7 @@ export default function CoachExerciseLibraryPage() {
 
             <FormSection
               title="3. Video de YouTube o Foto demostrativa"
-              description="Podés agregar un video de YouTube (no listado o normal), una foto por URL, o ambos. Si lo dejás vacío se mostrará el logo de tu marca."
+              description="Puedes agregar un video de YouTube (no listado o normal), una foto por URL, o ambos. Si lo dejas vacío se mostrará el logo de tu marca."
             >
               <div>
                 <label className={FIELD_LABEL_CLASS}>URL de YouTube (opcional)</label>
@@ -795,75 +794,101 @@ export default function CoachExerciseLibraryPage() {
           </form>
         </FormDrawer>
 
-        {/* Filter Bar */}
-        <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => {
-              const val = e.target.value;
-              applyFilterChange(() => setQ(val));
-            }}
-            placeholder="Buscar por nombre o alias..."
-            className="rounded-xl border border-input bg-card px-3 py-2 text-sm"
-          />
-          <select
-            value={muscle}
-            onChange={(e) => {
-              const val = e.target.value as MuscleGroup | "";
-              applyFilterChange(() => setMuscle(val));
-            }}
-            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
+        {/* Filter Bar (Search + collapsible Filtros on mobile so exercises show immediately; full 5-col bar on desktop) */}
+        <div className="shrink-0 space-y-2 lg:space-y-0 lg:grid lg:grid-cols-5 lg:gap-2.5">
+          <div className="flex items-center gap-2">
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => {
+                const val = e.target.value;
+                applyFilterChange(() => setQ(val));
+              }}
+              placeholder="Buscar ejercicio..."
+              className="flex-1 min-w-0 rounded-xl border border-input bg-card px-3 py-1.5 sm:py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => setShowMobileFilters((v) => !v)}
+              className={`lg:hidden inline-flex items-center gap-1.5 rounded-xl border px-3 h-10 text-xs font-semibold shrink-0 transition-colors ${
+                showMobileFilters || activeFilterCount > 0
+                  ? "border-brand-accent bg-brand-accent/15 text-foreground"
+                  : "border-input bg-card text-muted-foreground"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filtros</span>
+              {activeFilterCount > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-1 text-[10px] font-black tabular-metrics">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div
+            className={`${
+              showMobileFilters ? "grid" : "hidden"
+            } lg:contents grid-cols-2 gap-2`}
           >
-            <option value="">Todos los músculos</option>
-            {Object.entries(MUSCLE_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <select
-            value={equipment}
-            onChange={(e) => {
-              const val = e.target.value as EquipmentType | "";
-              applyFilterChange(() => setEquipment(val));
-            }}
-            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
-          >
-            <option value="">Todo equipamiento</option>
-            {Object.entries(EQUIPMENT_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <select
-            value={metricType}
-            onChange={(e) => {
-              const val = e.target.value as ExerciseMetricType | "";
-              applyFilterChange(() => setMetricType(val));
-            }}
-            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
-          >
-            <option value="">Todos los tipos de carga</option>
-            {Object.entries(METRIC_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <select
-            value={scopeFilter}
-            onChange={(e) => {
-              const val = e.target.value as "all" | "global" | "personal";
-              applyFilterChange(() => setScopeFilter(val));
-            }}
-            className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
-          >
-            <option value="all">Origen: Global y Personal</option>
-            <option value="global">Solo Global</option>
-            <option value="personal">Solo Personal</option>
-          </select>
+            <select
+              value={muscle}
+              onChange={(e) => {
+                const val = e.target.value as MuscleGroup | "";
+                applyFilterChange(() => setMuscle(val));
+              }}
+              className="rounded-xl border border-input bg-card px-2.5 py-1.5 sm:py-2 text-xs min-w-0"
+            >
+              <option value="">Músculos</option>
+              {visibleMuscles.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={equipment}
+              onChange={(e) => {
+                const val = e.target.value as EquipmentType | "";
+                applyFilterChange(() => setEquipment(val));
+              }}
+              className="rounded-xl border border-input bg-card px-2.5 py-1.5 sm:py-2 text-xs min-w-0"
+            >
+              <option value="">Equipamiento</option>
+              {visibleEquipment.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={metricType}
+              onChange={(e) => {
+                const val = e.target.value as ExerciseMetricType | "";
+                applyFilterChange(() => setMetricType(val));
+              }}
+              className="rounded-xl border border-input bg-card px-2.5 py-1.5 sm:py-2 text-xs min-w-0"
+            >
+              <option value="">Tipo de carga</option>
+              {visibleMetricTypes.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={scopeFilter}
+              onChange={(e) => {
+                const val = e.target.value as "all" | "global" | "personal";
+                applyFilterChange(() => setScopeFilter(val));
+              }}
+              className="rounded-xl border border-input bg-card px-2.5 py-1.5 sm:py-2 text-xs min-w-0"
+            >
+              <option value="all">Origen: Todos</option>
+              <option value="global">Solo Global</option>
+              <option value="personal">Solo Personal</option>
+            </select>
+          </div>
         </div>
 
         {/* Scrollable Content Region (keeps header, filters & pagination fixed) */}
@@ -916,12 +941,12 @@ export default function CoachExerciseLibraryPage() {
                     </div>
                     <div className="min-w-0">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-brand-accent truncate">
-                        {MUSCLE_LABELS[ex.primaryMuscle]} ·{" "}
-                        {METRIC_LABELS[ex.defaultMetricType]}
+                        {muscleLabel(ex.primaryMuscle)} ·{" "}
+                        {metricLabel(ex.defaultMetricType)}
                       </div>
                       <div className="text-sm font-bold truncate">{ex.name}</div>
                       <div className="text-xs text-muted-foreground truncate">
-                        {ex.equipment.map((e) => EQUIPMENT_LABELS[e]).join(", ")}
+                        {ex.equipment.map((e) => equipmentLabel(e)).join(", ")}
                       </div>
                     </div>
                   </div>
@@ -1030,8 +1055,8 @@ export default function CoachExerciseLibraryPage() {
                           }}
                         />
                         <span className="truncate">
-                          {MUSCLE_LABELS[ex.primaryMuscle]} ·{" "}
-                          {METRIC_LABELS[ex.defaultMetricType]}
+                          {muscleLabel(ex.primaryMuscle)} ·{" "}
+                          {metricLabel(ex.defaultMetricType)}
                         </span>
                       </div>
 
@@ -1044,7 +1069,7 @@ export default function CoachExerciseLibraryPage() {
                       </p>
 
                       <div className="text-xs text-muted-foreground/80 pt-1">
-                        {ex.equipment.map((e) => EQUIPMENT_LABELS[e]).join(" · ")}
+                        {ex.equipment.map((e) => equipmentLabel(e)).join(" · ")}
                       </div>
                     </div>
 
@@ -1159,8 +1184,8 @@ export default function CoachExerciseLibraryPage() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="text-xs uppercase tracking-widest text-muted-foreground">
-                    {MUSCLE_LABELS[previewExercise.primaryMuscle]} ·{" "}
-                    {CATEGORY_LABELS[previewExercise.category]}
+                    {muscleLabel(previewExercise.primaryMuscle)} ·{" "}
+                    {categoryLabel(previewExercise.category)}
                   </div>
                   <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
                     {previewExercise.name}

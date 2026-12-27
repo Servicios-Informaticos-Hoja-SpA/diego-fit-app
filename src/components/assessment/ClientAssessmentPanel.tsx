@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
+import { useCoachParameters } from "@/hooks/useCoachParameters";
 import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
@@ -26,7 +27,6 @@ import {
   openPrintableAssessmentReport,
 } from "@/lib/export/reports";
 import {
-  BENCHMARK_CATEGORY_LABELS,
   BENCHMARK_UNIT_LABELS,
   ROM_UNIT_LABELS,
   type BenchmarkEntry,
@@ -78,6 +78,7 @@ export function ClientAssessmentPanel({
   onAssessmentSaved,
 }: ClientAssessmentPanelProps) {
   const { getIdToken } = useAuth();
+  const { benchmarkCategoryLabel } = useCoachParameters();
   const [assessments, setAssessments] = useState<ClientAssessmentDoc[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -499,7 +500,7 @@ export function ClientAssessmentPanel({
             Sin evaluaciones registradas
           </div>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            Cargá una evaluación inicial opcional con medidas corporales y
+            Carga una evaluación inicial opcional con medidas corporales y
             pruebas específicas para usar como línea de partida de{" "}
             {clientName}.
           </p>
@@ -719,7 +720,7 @@ export function ClientAssessmentPanel({
                         <div className="text-xs text-muted-foreground">
                           {[
                             bm.category !== "otro"
-                              ? BENCHMARK_CATEGORY_LABELS[bm.category]
+                              ? benchmarkCategoryLabel(bm.category)
                               : "",
                             bm.notes ?? "",
                           ]
@@ -789,7 +790,7 @@ export function ClientAssessmentPanel({
         size="lg"
         eyebrow={`Evaluación · ${clientName}`}
         title="NUEVA EVALUACIÓN FÍSICA"
-        subtitle="Todos los campos son opcionales. Completá solo las pruebas y medidas que apliquen a este alumno."
+        subtitle="Todos los campos son opcionales. Completa solo las pruebas y medidas que apliquen a este alumno."
         footer={
           <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
             <Button
@@ -847,7 +848,7 @@ export function ClientAssessmentPanel({
           {/* 1. Anthropometry */}
           <FormSection
             title="1. Medidas corporales y composición (opcional)"
-            description="Si cargás el peso, también se sincroniza con el gráfico de peso corporal."
+            description="Si cargas el peso, también se sincroniza con el gráfico de peso corporal."
           >
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
@@ -953,7 +954,7 @@ export function ClientAssessmentPanel({
           {/* 2. Free-form specific tests */}
           <FormSection
             title="2. Pruebas específicas"
-            description="Campos libres: escribí el nombre de la prueba y el resultado tal como lo medís (ej. «Rodilla a pared» → «Izq 11 cm / Der 9 cm»)."
+            description="Campos libres: escribe el nombre de la prueba y el resultado tal como lo mides (ej. «Rodilla a pared» → «Izq 11 cm / Der 9 cm»)."
           >
             <datalist id="assessment-test-suggestions">
               {exercises.map((ex) => (
@@ -1097,7 +1098,7 @@ export function ClientAssessmentPanel({
               </button>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              ¿Seguro que querés eliminar esta evaluación? Esta acción no se puede deshacer.
+              ¿Seguro que quieres eliminar esta evaluación? Esta acción no se puede deshacer.
             </p>
             <div className="grid grid-cols-2 gap-2 pt-1">
               <Button

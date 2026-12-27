@@ -56,7 +56,7 @@ export default function ClientProfilePage() {
   return (
     <AppShell allowedRoles={["client"]}>
       <div className="max-w-2xl mx-auto space-y-6">
-        <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+        <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
           MI PERFIL
         </h1>
 

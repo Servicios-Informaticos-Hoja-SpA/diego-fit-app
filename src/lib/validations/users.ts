@@ -15,12 +15,12 @@ const optionalDateSchema = z
   .or(z.literal(""));
 
 export const loginSchema = z.object({
-  email: z.string().trim().email("Ingresá un email válido"),
+  email: z.string().trim().email("Ingresa un email válido"),
   password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
 });
 
 export const resetPasswordRequestSchema = z.object({
-  email: z.string().trim().email("Ingresá un email válido"),
+  email: z.string().trim().email("Ingresa un email válido"),
 });
 
 export const changePasswordSchema = z
@@ -47,6 +47,8 @@ export const paymentReminderSchema = z.object({
 
 export const coachSubscriptionSchema = z.object({
   period: z.enum(["mensual", "semestral", "anual"]).default("mensual"),
+  planTier: z.enum(["inicial", "pro", "club", "ilimitado"]).optional(),
+  maxActiveClients: z.number().int().min(1).max(10000).nullable().optional(),
   amount: z.number().nonnegative().nullable().optional(),
   currency: z.string().trim().max(8).default("CLP"),
   nextDueDate: optionalDateSchema,
@@ -83,6 +85,7 @@ export const createUserSchema = z.object({
   branding: z
     .object({
       brandName: z.string().trim().min(1).max(60),
+      loginSlug: z.string().trim().max(32).optional().nullable(),
       accentHex: z
         .string()
         .regex(/^#[0-9a-fA-F]{6}$/, "Color hex inválido")
@@ -94,6 +97,8 @@ export const createUserSchema = z.object({
 
 export const updateUserAdminSchema = z.object({
   active: z.boolean().optional(),
+  deactivationScheduledAt: z.string().datetime().nullable().optional(),
+  deactivationReason: z.string().trim().max(300).nullable().optional(),
   firstName: z.string().trim().min(1).max(80).optional(),
   lastName: z.string().trim().min(1).max(80).optional(),
   phone: z.string().trim().max(30).nullable().optional(),
@@ -108,6 +113,12 @@ export const updateUserAdminSchema = z.object({
     })
     .optional(),
   paymentReminder: paymentReminderSchema.optional(),
+  branding: z
+    .object({
+      brandName: z.string().trim().min(1).max(60).optional(),
+      loginSlug: z.string().trim().max(32).nullable().optional(),
+    })
+    .optional(),
   subscription: coachSubscriptionSchema.optional(),
 });
 

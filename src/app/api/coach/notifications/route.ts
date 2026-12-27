@@ -33,16 +33,28 @@ export async function GET(request: Request) {
       .collection("coachNotificationState")
       .doc("meta");
 
-    const [stateSnap, logsSnap, clientsSnap] = await Promise.all([
+    const [stateSnap, logsSnap, clientsSnap, notifSnap] = await Promise.all([
       stateRef.get(),
       db
         .collection("workoutLogs")
         .where("coachId", "==", auth.uid)
-        .limit(40)
+        .select(
+          "clientId",
+          "completedAt",
+          "scheduledDate",
+          "durationSec",
+          "clientFeedback"
+        )
         .get(),
       db
         .collection("users")
         .where("coachId", "==", auth.uid)
+        .select("firstName", "lastName", "email")
+        .get(),
+      db
+        .collection("notifications")
+        .where("recipientUid", "==", auth.uid)
+        .select("type", "title", "body", "read", "link", "createdAt")
         .get(),
     ]);
 
@@ -64,17 +76,25 @@ export async function GET(request: Request) {
 
     const items: CoachNotificationItem[] = [];
 
-    for (const d of logsSnap.docs) {
-      const log = d.data() as {
-        clientId: string;
-        completedAt: string;
-        scheduledDate: string;
-        durationSec?: number;
-        clientFeedback?: string;
-      };
+    const recentLogs = logsSnap.docs
+      .map((d) => ({
+        docId: d.id,
+        ...(d.data() as {
+          clientId: string;
+          completedAt: string;
+          scheduledDate: string;
+          durationSec?: number;
+          clientFeedback?: string;
+        }),
+      }))
+      .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
+      .slice(0, 40);
+
+    for (const log of recentLogs) {
+      if (log.clientId === auth.uid) continue;
       if (clearedAt && log.completedAt <= clearedAt) continue;
 
-      const id = `log_${d.id}`;
+      const id = `log_${log.docId}`;
       const name = clientNames.get(log.clientId) || "Alumno";
       const mins = Math.round((log.durationSec ?? 0) / 60);
       items.push({
@@ -86,6 +106,37 @@ export async function GET(request: Request) {
         date: log.completedAt,
         clientId: log.clientId,
         read: readSet.has(id),
+      });
+    }
+
+    for (const d of notifSnap.docs) {
+      const n = d.data() as {
+        type?: string;
+        title?: string;
+        body?: string;
+        read?: boolean;
+        link?: string | null;
+        createdAt?: string;
+      };
+      if (
+        n.type !== "new_message" &&
+        n.type !== "new_note" &&
+        n.type !== "new_run"
+      ) {
+        continue;
+      }
+      if (clearedAt && (n.createdAt ?? "") <= clearedAt) continue;
+      const queryMatch = (n.link ?? "").match(/[?&]clientId=([^&]+)/);
+      const pathMatch = (n.link ?? "").match(/\/coach\/alumnos\/([^/?#]+)/);
+      const rawClientId = queryMatch?.[1] || pathMatch?.[1];
+      const id = `msg_${d.id}`;
+      items.push({
+        id,
+        title: n.title || "Nueva actividad",
+        detail: n.body || "",
+        date: n.createdAt || new Date().toISOString(),
+        clientId: rawClientId ? decodeURIComponent(rawClientId) : undefined,
+        read: Boolean(n.read) || readSet.has(id),
       });
     }
 
@@ -121,26 +172,74 @@ export async function PATCH(request: Request) {
     const current = (snap.data() as { readIds?: string[]; clearedAt?: string }) ?? {};
     const readIds = new Set(current.readIds ?? []);
 
+    const nowIso = new Date().toISOString();
+
     if (parsed.data.action === "mark_read" && parsed.data.id) {
       readIds.add(parsed.data.id);
       await stateRef.set(
         { readIds: Array.from(readIds).slice(-100), clearedAt: current.clearedAt ?? "" },
         { merge: true }
       );
+      if (parsed.data.id.startsWith("msg_")) {
+        const rawNotifId = parsed.data.id.slice(4);
+        const notifRef = db.collection("notifications").doc(rawNotifId);
+        const notifSnap = await notifRef.get();
+        if (
+          notifSnap.exists &&
+          (notifSnap.data() as { recipientUid?: string })?.recipientUid === auth.uid
+        ) {
+          await notifRef.update({ read: true, updatedAt: nowIso });
+        }
+      }
     } else if (parsed.data.action === "mark_all_read") {
-      const logsSnap = await db
-        .collection("workoutLogs")
-        .where("coachId", "==", auth.uid)
-        .limit(40)
-        .get();
-      for (const d of logsSnap.docs) readIds.add(`log_${d.id}`);
+      const [logsSnap, notifSnap] = await Promise.all([
+        db.collection("workoutLogs").where("coachId", "==", auth.uid).get(),
+        db
+          .collection("notifications")
+          .where("recipientUid", "==", auth.uid)
+          .get(),
+      ]);
+      const recentLogIds = logsSnap.docs
+        .map((d) => ({
+          id: d.id,
+          completedAt: String((d.data() as { completedAt?: string }).completedAt ?? ""),
+        }))
+        .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+        .slice(0, 40);
+      for (const l of recentLogIds) readIds.add(`log_${l.id}`);
+
+      const batch = db.batch();
+      let batchCount = 0;
+      for (const d of notifSnap.docs) {
+        readIds.add(`msg_${d.id}`);
+        if (!(d.data() as { read?: boolean }).read) {
+          batch.update(d.ref, { read: true, updatedAt: nowIso });
+          batchCount++;
+        }
+      }
+      if (batchCount > 0) await batch.commit();
+
       await stateRef.set(
-        { readIds: Array.from(readIds).slice(-100), clearedAt: current.clearedAt ?? "" },
+        { readIds: Array.from(readIds).slice(-150), clearedAt: current.clearedAt ?? "" },
         { merge: true }
       );
     } else if (parsed.data.action === "clear_all") {
+      const notifSnap = await db
+        .collection("notifications")
+        .where("recipientUid", "==", auth.uid)
+        .get();
+      const batch = db.batch();
+      let batchCount = 0;
+      for (const d of notifSnap.docs) {
+        if (!(d.data() as { read?: boolean }).read) {
+          batch.update(d.ref, { read: true, updatedAt: nowIso });
+          batchCount++;
+        }
+      }
+      if (batchCount > 0) await batch.commit();
+
       await stateRef.set(
-        { readIds: [], clearedAt: new Date().toISOString() },
+        { readIds: [], clearedAt: nowIso },
         { merge: true }
       );
     }

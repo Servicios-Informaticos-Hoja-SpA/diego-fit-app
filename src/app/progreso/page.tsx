@@ -16,6 +16,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { getSantiagoTodayIso, getWeekStartMonday } from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import { getSwrCached, setCached } from "@/lib/cache/client-cache";
 import type { WorkoutLogDoc } from "@/types/workout";
 
 interface BodyMetricDoc {
@@ -46,7 +47,21 @@ export default function ClientProgressPage() {
   useEffect(() => {
     if (!profile) return;
     let cancelled = false;
+    const cacheKey = `client_progreso:${profile.uid}`;
+    const cached = getSwrCached<{
+      logs: WorkoutLogDoc[];
+      metrics: BodyMetricDoc[];
+    }>(cacheKey, 60_000);
+
     async function load() {
+      if (cached && reloadTick === 0) {
+        await Promise.resolve();
+        if (!cancelled) {
+          setLogs(cached.data.logs);
+          setMetrics(cached.data.metrics);
+          setLoading(false);
+        }
+      }
       try {
         const db = getFirebaseDb();
         const [logsSnap, metricsSnap] = await Promise.all([
@@ -69,6 +84,8 @@ export default function ClientProgressPage() {
             .map((d) => ({ ...(d.data() as BodyMetricDoc), id: d.id }))
             .sort((a, b) => a.date.localeCompare(b.date));
           setMetrics(mList);
+
+          setCached(cacheKey, { logs: logList, metrics: mList });
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -167,9 +184,9 @@ export default function ClientProgressPage() {
 
   return (
     <AppShell allowedRoles={["client"]}>
-      <div className="space-y-6">
-        <div className="border-b border-border pb-4">
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+      <div className="space-y-4 sm:space-y-6">
+        <div className="border-b border-border pb-3 sm:pb-4">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
             PROGRESO
           </h1>
         </div>
@@ -285,7 +302,7 @@ export default function ClientProgressPage() {
               <SimpleLineChart
                 data={activeExercisePr?.series ?? []}
                 unit="kg"
-                emptyLabel="Completá entrenamientos con carga para ver tus gráficos de evolución y récords personales."
+                emptyLabel="Completa entrenamientos con carga para ver tus gráficos de evolución y récords personales."
               />
 
               {stats.prList.length > 0 && (
@@ -322,7 +339,7 @@ export default function ClientProgressPage() {
                   value: m.weightKg,
                 }))}
                 unit="kg"
-                emptyLabel="Registrá tu peso corporal para ver tu curva de evolución."
+                emptyLabel="Registra tu peso corporal para ver tu curva de evolución."
               />
 
               <form

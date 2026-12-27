@@ -70,7 +70,7 @@ export const createExerciseSchema = z.object({
   aliases: z.array(z.string().trim().max(120)).max(10).default([]),
   primaryMuscle: muscleEnum,
   secondaryMuscles: z.array(muscleEnum).max(8).default([]),
-  equipment: z.array(equipmentEnum).min(1, "Seleccioná al menos un equipamiento").max(6),
+  equipment: z.array(equipmentEnum).min(1, "Selecciona al menos un equipamiento").max(6),
   movementPattern: movementPatternEnum.nullable().optional(),
   category: categoryEnum.default("fuerza"),
   defaultMetricType: metricTypeEnum.default("weight_reps"),

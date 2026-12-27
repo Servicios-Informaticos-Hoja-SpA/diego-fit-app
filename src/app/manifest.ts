@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Aplicación privada de entrenamiento personal y seguimiento de rutinas.",
     start_url: "/",
     display: "standalone",
-    orientation: "portrait",
+    orientation: "any",
     background_color: "#09090b",
     theme_color: "#09090b",
     icons: [

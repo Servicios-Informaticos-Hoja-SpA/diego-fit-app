@@ -50,7 +50,7 @@ export async function POST(
     }
     if (target.role === "client" && target.coachId !== auth.uid) {
       throw new ApiAuthError(
-        "Solo podés resetear contraseñas de tus propios alumnos.",
+        "Solo puedes resetear contraseñas de tus propios alumnos.",
         403
       );
     }
@@ -60,6 +60,10 @@ export async function POST(
 
     if (input.mode === "reset_link") {
       const resetLink = await adminAuth.generatePasswordResetLink(target.email);
+      await db.collection("users").doc(uid).update({
+        mustChangePassword: false,
+        updatedAt: new Date().toISOString(),
+      });
       return NextResponse.json({
         mode: "reset_link",
         resetLink,

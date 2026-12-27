@@ -1,5 +1,7 @@
 export type UserRole = "master" | "coach" | "client";
 
+export type InactiveReason = "self" | "coach_inactive" | null;
+
 export type PreferredUnit = "kg" | "lb";
 export type PreferredTheme = "dark" | "light";
 export type PaymentPlanType = "mensual" | "semestral" | "anual" | "por_clase";
@@ -13,10 +15,15 @@ export const COACH_PLAN_LIMITS: Record<CoachPlanTier, number | null> = {
   ilimitado: null,
 };
 
+export type CoachLogoSource = "default" | "upload" | "link";
+
 export interface CoachBranding {
   brandName: string;
   loginSlug?: string | null;
   logoUrl?: string | null;
+  logoSource?: CoachLogoSource;
+  logoUploadedUrl?: string | null;
+  logoLinkUrl?: string | null;
   accentHex: string;
   bio?: string;
   instagramHandle?: string;
@@ -56,6 +63,8 @@ export interface UserDoc {
   role: UserRole;
   coachId: string | null;
   active: boolean;
+  deactivationScheduledAt?: string | null; // ISO timestamp for scheduled deactivation
+  deactivationReason?: string | null;
   email: string;
   firstName: string;
   lastName: string;

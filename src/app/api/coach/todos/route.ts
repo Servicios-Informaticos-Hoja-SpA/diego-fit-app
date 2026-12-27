@@ -13,7 +13,7 @@ const createTodoSchema = z.object({
   text: z
     .string()
     .trim()
-    .min(1, "Escribí una tarea pendiente.")
+    .min(1, "Escribe una tarea pendiente.")
     .max(240, "Máximo 240 caracteres."),
   date: z
     .string()

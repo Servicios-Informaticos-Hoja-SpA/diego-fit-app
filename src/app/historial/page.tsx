@@ -22,6 +22,7 @@ import {
   openPrintableClientReport,
 } from "@/lib/export/reports";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import { getSwrCached, setCached } from "@/lib/cache/client-cache";
 import type { ScheduledSessionDoc } from "@/types/routine";
 import {
   formatDurationSec,
@@ -67,10 +68,37 @@ export default function ClientHistoryPage() {
   useEffect(() => {
     if (!profile) return;
     let cancelled = false;
+    const cacheKey = `client_historial:${profile.uid}`;
+    const cached = getSwrCached<{
+      logs: WorkoutLogDoc[];
+      sessions: ScheduledSessionDoc[];
+      runs: RunningLogDoc[];
+    }>(cacheKey, 60_000);
+
     async function load() {
+      if (cached && reloadTick === 0) {
+        await Promise.resolve();
+        if (!cancelled) {
+          const realToday = getSantiagoTodayIso();
+          setTodayIso(realToday);
+          setMonthCursor((prev) =>
+            prev.year === 2026 && prev.month === 0
+              ? {
+                  year: Number(realToday.slice(0, 4)),
+                  month: Number(realToday.slice(5, 7)) - 1,
+                }
+              : prev
+          );
+          setSelectedDate((prev) => prev ?? realToday);
+          setLogs(cached.data.logs);
+          setSessions(cached.data.sessions);
+          setRuns(cached.data.runs);
+          setLoading(false);
+        }
+      }
       try {
         const db = getFirebaseDb();
-        const [logsSnap, sessSnap] = await Promise.all([
+        const [logsSnap, sessSnap, runRes] = await Promise.all([
           getDocs(
             query(
               collection(db, "workoutLogs"),
@@ -83,6 +111,16 @@ export default function ClientHistoryPage() {
               where("clientId", "==", profile!.uid)
             )
           ),
+          getIdToken()
+            .then((token) =>
+              token
+                ? fetch(
+                    `/api/running/logs?clientId=${encodeURIComponent(profile!.uid)}`,
+                    { headers: { Authorization: `Bearer ${token}` } }
+                  )
+                : null
+            )
+            .catch(() => null),
         ]);
         if (!cancelled) {
           const realToday = getSantiagoTodayIso();
@@ -96,32 +134,27 @@ export default function ClientHistoryPage() {
               : prev
           );
           setSelectedDate((prev) => prev ?? realToday);
-          setLogs(
-            logsSnap.docs
-              .map((d) => ({ ...(d.data() as WorkoutLogDoc), id: d.id }))
-              .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+          const nextLogs = logsSnap.docs
+            .map((d) => ({ ...(d.data() as WorkoutLogDoc), id: d.id }))
+            .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+          const nextSessions = sessSnap.docs.map(
+            (d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id })
           );
-          setSessions(
-            sessSnap.docs.map(
-              (d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id })
-            )
-          );
-        }
+          setLogs(nextLogs);
+          setSessions(nextSessions);
 
-        try {
-          const token = await getIdToken();
-          if (token && !cancelled) {
-            const runRes = await fetch(
-              `/api/running/logs?clientId=${encodeURIComponent(profile!.uid)}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            if (runRes.ok && !cancelled) {
-              const runData = (await runRes.json()) as { items?: RunningLogDoc[] };
-              setRuns(runData.items ?? []);
-            }
+          let nextRuns = cached?.data.runs ?? [];
+          if (runRes && runRes.ok) {
+            const runData = (await runRes.json()) as { items?: RunningLogDoc[] };
+            nextRuns = runData.items ?? [];
+            setRuns(nextRuns);
           }
-        } catch {
-          // Non-blocking
+
+          setCached(cacheKey, {
+            logs: nextLogs,
+            sessions: nextSessions,
+            runs: nextRuns,
+          });
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -232,14 +265,14 @@ export default function ClientHistoryPage() {
 
   return (
     <AppShell allowedRoles={["client"]}>
-      <div className="space-y-6">
-        <div className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="space-y-4 sm:space-y-6">
+        <div className="border-b border-border pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3">
           <div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
               HISTORIAL
             </h1>
-            <p className="text-xs text-muted-foreground mt-1">
-              Tocá un día para revisar tus sesiones, corridas y exportar tu historial.
+            <p className="text-[11px] sm:text-xs text-muted-foreground mt-1">
+              Toca un día para revisar tus sesiones, corridas y exportar tu historial.
             </p>
           </div>
           {profile && (
@@ -274,20 +307,20 @@ export default function ClientHistoryPage() {
         </div>
 
         {/* Summary Strip */}
-        <div className="rounded-2xl border border-border bg-card grid grid-cols-3 divide-x divide-border">
-          <div className="p-3.5">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
-              Entrenamientos
+        <div className="rounded-2xl border border-border bg-card grid grid-cols-3 divide-x divide-border overflow-hidden">
+          <div className="p-3 sm:p-4 min-w-0 flex flex-col justify-between text-center sm:text-left">
+            <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide sm:tracking-wider text-muted-foreground truncate">
+              Entrenos
             </div>
-            <div className="text-xl font-black tabular-metrics mt-0.5">
+            <div className="text-xl sm:text-2xl font-black tabular-metrics mt-1">
               {logs.length}
             </div>
           </div>
-          <div className="p-3.5">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
-              Series completadas
+          <div className="p-3 sm:p-4 min-w-0 flex flex-col justify-between text-center sm:text-left">
+            <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide sm:tracking-wider text-muted-foreground truncate">
+              Series
             </div>
-            <div className="text-xl font-black tabular-metrics mt-0.5">
+            <div className="text-xl sm:text-2xl font-black tabular-metrics mt-1">
               {logs.reduce(
                 (acc, l) =>
                   acc +
@@ -299,14 +332,16 @@ export default function ClientHistoryPage() {
               )}
             </div>
           </div>
-          <div className="p-3.5">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+          <div className="p-3 sm:p-4 min-w-0 flex flex-col justify-between text-center sm:text-left">
+            <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide sm:tracking-wider text-muted-foreground truncate">
               Corridas
             </div>
-            <div className="text-xl font-black tabular-metrics mt-0.5">
-              {runs.length}{" "}
-              <span className="text-xs font-normal text-muted-foreground">
-                ({runs.reduce((a, r) => a + r.distanceKm, 0).toFixed(1)} km)
+            <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5 mt-1">
+              <span className="text-xl sm:text-2xl font-black tabular-metrics leading-none">
+                {runs.length}
+              </span>
+              <span className="text-[10px] sm:text-xs font-normal text-muted-foreground tabular-metrics truncate mt-0.5 sm:mt-0">
+                {runs.reduce((a, r) => a + r.distanceKm, 0).toFixed(1)} km
               </span>
             </div>
           </div>

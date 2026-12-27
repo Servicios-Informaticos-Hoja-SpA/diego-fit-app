@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth/AuthProvider";
+import { NavigationProgressBar } from "@/components/layout/NavigationProgressBar";
 import { OfflineSyncProvider } from "@/components/pwa/OfflineSyncProvider";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { GuidedTourProvider } from "@/components/tour/GuidedTourProvider";
@@ -78,6 +79,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <AuthProvider>
               <OfflineSyncProvider>
                 <Suspense fallback={null}>
+                  <NavigationProgressBar />
                   <GuidedTourProvider>{children}</GuidedTourProvider>
                 </Suspense>
               </OfflineSyncProvider>

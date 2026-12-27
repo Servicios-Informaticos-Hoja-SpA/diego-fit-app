@@ -80,16 +80,16 @@ export function FormDrawer({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6">
           {children}
         </div>
 
         {/* Sticky Footer */}
         {footer && (
           <div
-            className="px-5 sm:px-6 pt-3.5 border-t border-border bg-card/95 backdrop-blur-md shrink-0"
+            className="px-4 sm:px-6 pt-3 border-t border-border bg-card shrink-0"
             style={{
-              paddingBottom: "calc(env(safe-area-inset-bottom) + 0.9rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)",
             }}
           >
             {footer}

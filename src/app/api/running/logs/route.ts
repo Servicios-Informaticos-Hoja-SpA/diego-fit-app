@@ -59,6 +59,7 @@ export async function GET(request: Request) {
       const clientsSnap = await db
         .collection("users")
         .where("coachId", "==", auth.uid)
+        .select("role")
         .get();
       const clientIds = clientsSnap.docs
         .filter((d) => (d.data() as UserDoc).role === "client")
@@ -167,6 +168,73 @@ export async function POST(request: Request) {
     };
 
     await ref.set(docData);
+
+    // If a client logs a run, auto-complete any scheduled running session for that date
+    // and notify their assigned coach.
+    if (auth.role === "client") {
+      try {
+        const [clientSnap, sessSnap] = await Promise.all([
+          db.collection("users").doc(targetId).get(),
+          db
+            .collection("scheduledSessions")
+            .where("clientId", "==", targetId)
+            .get(),
+        ]);
+
+        const matchingSessions = sessSnap.docs.filter((d) => {
+          const s = d.data() as {
+            date?: string;
+            type?: string;
+            status?: string;
+          };
+          return (
+            s.date === parsed.data.date &&
+            s.type === "running" &&
+            s.status !== "completed"
+          );
+        });
+
+        const batch = db.batch();
+        let hasWrites = false;
+
+        for (const sDoc of matchingSessions) {
+          batch.update(sDoc.ref, {
+            status: "completed",
+            activeLock: null,
+            updatedAt: nowIso,
+          });
+          hasWrites = true;
+        }
+
+        const clientData = clientSnap.data() as UserDoc | undefined;
+        if (clientData?.coachId) {
+          const notifRef = db.collection("notifications").doc();
+          const clientName =
+            `${clientData.firstName ?? ""} ${clientData.lastName ?? ""}`.trim() ||
+            "Alumno";
+          const mins = Math.round(docData.movingTimeSec / 60);
+          batch.set(notifRef, {
+            id: notifRef.id,
+            recipientUid: clientData.coachId,
+            type: "new_run",
+            title: `${clientName} registró una corrida`,
+            body: `${docData.distanceKm} km · ${mins} min (${docData.date})`,
+            read: false,
+            link: `/coach/alumnos/${encodeURIComponent(targetId)}`,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          hasWrites = true;
+        }
+
+        if (hasWrites) {
+          await batch.commit();
+        }
+      } catch {
+        // Non-blocking enrichment
+      }
+    }
+
     return NextResponse.json({ item: docData }, { status: 201 });
   } catch (error) {
     return handleApiError(error);

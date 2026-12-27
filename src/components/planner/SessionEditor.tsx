@@ -28,6 +28,7 @@ import {
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useCoachParameters } from "@/hooks/useCoachParameters";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import {
   computeRunningStagesTimeline,
@@ -134,6 +135,12 @@ export function SessionEditor({
 }: SessionEditorProps) {
   const isBlockMode = mode === "block";
   const toast = useToast();
+  const {
+    visibleMuscles,
+    visibleBlockFormats,
+    visibleRunningContinuous,
+    visibleRunningBlocks,
+  } = useCoachParameters();
 
   const [type, setType] = useState<SessionType>(
     initialSession?.type ?? "training"
@@ -627,7 +634,7 @@ export function SessionEditor({
       console.error("[SessionEditor] Failed to save:", err);
       toast.error(
         "No se pudo guardar la rutina.",
-        err instanceof Error ? err.message : "Revisá tus permisos o intentá nuevamente."
+        err instanceof Error ? err.message : "Revisa tus permisos o intenta nuevamente."
       );
     } finally {
       setSaving(false);
@@ -650,8 +657,8 @@ export function SessionEditor({
           />
         </div>
       ) : (
-        <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3.5">
+        <div className="rounded-2xl border border-border bg-card p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 border-b border-border pb-3">
             <SegmentedControl
               value={type}
               onChange={(t) => {
@@ -659,7 +666,7 @@ export function SessionEditor({
                 if (t === "rest" && !title) setTitle("Día de descanso");
               }}
               options={[
-                { value: "training", label: "Entrenamiento" },
+                { value: "training", label: "Entreno" },
                 { value: "running", label: "Corrida" },
                 { value: "tactical", label: "Táctica" },
                 { value: "rest", label: "Descanso" },
@@ -777,10 +784,15 @@ export function SessionEditor({
                   onChange={(e) => setRunKind(e.target.value)}
                   className={FIELD_INPUT_CLASS}
                 >
-                  <option value="Fondo / Rodaje">Fondo / Rodaje</option>
-                  <option value="Tempo / Umbral">Tempo / Umbral</option>
-                  <option value="Regenerativo">Regenerativo</option>
-                  <option value="Trail / Desnivel">Trail / Desnivel</option>
+                  {visibleRunningContinuous.map((opt) => (
+                    <option key={opt.key} value={opt.label}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  {runKind &&
+                    !visibleRunningContinuous.some(
+                      (opt) => opt.label === runKind
+                    ) && <option value={runKind}>{runKind}</option>}
                 </select>
               </div>
               <div>
@@ -835,10 +847,15 @@ export function SessionEditor({
                     onChange={(e) => setRunKind(e.target.value)}
                     className={FIELD_INPUT_CLASS}
                   >
-                    <option value="Intervalos / Pasadas">Intervalos / Pasadas</option>
-                    <option value="Tempo / Progresivo">Tempo / Progresivo</option>
-                    <option value="Fondo / Rodaje">Fondo / Rodaje</option>
-                    <option value="Trail / Desnivel">Trail / Desnivel</option>
+                    {visibleRunningBlocks.map((opt) => (
+                      <option key={opt.key} value={opt.label}>
+                        {opt.label}
+                      </option>
+                    ))}
+                    {runKind &&
+                      !visibleRunningBlocks.some(
+                        (opt) => opt.label === runKind
+                      ) && <option value={runKind}>{runKind}</option>}
                   </select>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1222,12 +1239,18 @@ export function SessionEditor({
                             }
                             className="w-full rounded-xl border border-input bg-secondary px-2.5 py-2 text-xs"
                           >
-                            {Object.entries(BLOCK_FORMAT_LABELS).map(
-                              ([k, v]) => (
-                                <option key={k} value={k}>
-                                  {v}
-                                </option>
-                              )
+                            {visibleBlockFormats.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.label}
+                              </option>
+                            ))}
+                            {!visibleBlockFormats.some(
+                              (opt) => opt.key === block.format
+                            ) && (
+                              <option value={block.format}>
+                                {BLOCK_FORMAT_LABELS[block.format] ??
+                                  block.format}
+                              </option>
                             )}
                           </select>
                         </div>
@@ -1769,8 +1792,8 @@ export function SessionEditor({
         </div>
       )}
 
-      {/* Sticky Footer Actions */}
-      <div className="sticky bottom-20 lg:bottom-4 z-30 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-3.5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      {/* Footer Actions (Static on mobile so it never floats over blocks/inputs; sticky on desktop) */}
+      <div className="lg:sticky lg:bottom-4 z-30 rounded-2xl border border-border bg-card p-3 sm:p-3.5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           {!isBlockMode &&
             onSaveRoutineTemplate &&
@@ -1809,19 +1832,19 @@ export function SessionEditor({
             )}
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
           <Button
             type="button"
             variant="outline"
             onClick={onCancel}
-            className="w-full sm:w-auto rounded-full text-xs h-10 px-5"
+            className="w-full sm:w-auto rounded-full text-xs h-9 sm:h-10 px-5"
           >
             Cancelar
           </Button>
           <Button
             type="submit"
             disabled={saving}
-            className="w-full sm:w-auto rounded-full font-bold uppercase tracking-wider text-xs h-10 px-6 whitespace-nowrap"
+            className="w-full sm:w-auto rounded-full font-bold uppercase tracking-wider text-xs h-10 px-5 whitespace-nowrap"
           >
             {saving ? "Guardando..." : submitLabel}
           </Button>
@@ -1839,15 +1862,15 @@ export function SessionEditor({
         }
         subtitle={
           pickerMode === "exercise"
-            ? "Seleccioná uno o varios ejercicios y agregalos juntos al bloque."
-            : "Elegí una jugada táctica para insertarla en el bloque."
+            ? "Selecciona uno o varios ejercicios y agrégalos juntos al bloque."
+            : "Elige una jugada táctica para insertarla en el bloque."
         }
         footer={
           pickerMode === "exercise" ? (
             <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2">
               <span className="text-xs text-muted-foreground text-center sm:text-left">
                 {selectedExIds.length === 0
-                  ? "Tocá los ejercicios que quieras sumar"
+                  ? "Toca los ejercicios que quieras sumar"
                   : `${selectedExIds.length} ejercicio(s) seleccionado(s)`}
               </span>
               <div className="grid grid-cols-2 sm:flex gap-2">
@@ -1894,9 +1917,9 @@ export function SessionEditor({
                 className={`${FIELD_INPUT_CLASS} sm:col-span-5 py-2 text-xs`}
               >
                 <option value="">Todos los músculos</option>
-                {Object.entries(MUSCLE_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
+                {visibleMuscles.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -2002,7 +2025,7 @@ export function SessionEditor({
           </div>
         ) : tacticalBoards.length === 0 ? (
           <div className="py-10 text-center text-xs text-muted-foreground">
-            Todavía no tenés pizarras tácticas creadas. Crealas desde la sección{" "}
+            Todavía no tienes pizarras tácticas creadas. Créalas desde la sección{" "}
             <strong>Pizarras</strong>.
           </div>
         ) : (
@@ -2060,6 +2083,7 @@ export function SessionEditor({
                     <div className="pt-2 border-t border-border">
                       <TacticalBoardCanvas
                         title={board.title}
+                        sport={board.sport}
                         pitchType={board.pitchType}
                         steps={board.steps}
                         durationPerStepMs={board.durationPerStepMs}

@@ -27,7 +27,10 @@ rules_version = '2';
 //   - autoPlayVideos: bool (optional)
 //   - intervalsAthleteId: string | null (optional, <= 64)
 //   - intervalsApiKey: string | null (optional, <= 128; immutable by coach via client SDK)
-//   - branding: map (optional, coach/master white-label branding; branding.loginSlug immutable via client SDK)
+//   - branding: map (optional, coach/master white-label branding: brandName, loginSlug [immutable via client SDK],
+//             logoUrl [http(s) <= 1000 or raster data URL <= 350000], logoSource ['default'|'upload'|'link'],
+//             logoUploadedUrl [http(s) <= 1000 or raster data URL <= 350000], logoLinkUrl [http(s) <= 1000],
+//             accentHex, bio, instagramHandle, whatsappNumber)
 //   - subscription: map (optional, immutable via client SDK; includes planTier & maxActiveClients)
 //   - clientProfile: map (optional; clientProfile.goal is read-only for clients)
 //   - paymentReminder: map (optional, immutable for clients)
@@ -82,6 +85,12 @@ rules_version = '2';
 // Collection: notifications/{notificationId}
 //   - In-app notifications per recipientUid; recipient may only update read & updatedAt. No delete.
 //   - Fields: id?, recipientUid, type, title (1..160), body (1..1000), read (bool), link?, createdAt, updatedAt?
+//
+// Collection: coachParameters/{coachId}
+//   - Customizable dropdown/catalog parameters per coach. Readable by master, owning coach, and coach's active clients.
+//   - Fields: coachId (required, immutable, == docId), updatedAt (required, string <= 40),
+//             muscles?, equipment?, categories?, runningKindsContinuous?, runningKindsBlocks?,
+//             benchmarkCategories?, blockFormats?, metricTypes?, romPresets?, benchmarkPresets? (optional lists, <= 200)
 //
 // ===============================================================
 
@@ -195,6 +204,14 @@ service cloud.firestore {
         || isValidImageDataUrl(data[field], 150000);
     }
 
+    function isValidNullableLogoUrl(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] == ''
+        || isValidUrl(data[field], 1000)
+        || isValidImageDataUrl(data[field], 350000);
+    }
+
     function isValidEmail(email) {
       return email is string
         && email.size() <= 254
@@ -239,11 +256,17 @@ service cloud.firestore {
     function isValidBrandingMap(branding) {
       return branding is map
         && hasOnlyAllowedFields(branding, [
-          'brandName', 'loginSlug', 'logoUrl', 'accentHex', 'bio', 'instagramHandle', 'whatsappNumber'
+          'brandName', 'loginSlug', 'logoUrl', 'logoSource',
+          'logoUploadedUrl', 'logoLinkUrl', 'accentHex',
+          'bio', 'instagramHandle', 'whatsappNumber'
         ])
+        && hasRequiredFields(branding, ['brandName', 'accentHex'])
         && isNonEmptyString(branding.brandName, 60)
         && isValidNullableString(branding, 'loginSlug', 64)
-        && isValidNullableUrl(branding, 'logoUrl', 1000)
+        && isValidNullableLogoUrl(branding, 'logoUrl')
+        && (!('logoSource' in branding) || branding.logoSource == null || branding.logoSource in ['default', 'upload', 'link'])
+        && isValidNullableLogoUrl(branding, 'logoUploadedUrl')
+        && isValidNullableUrl(branding, 'logoLinkUrl', 1000)
         && branding.accentHex is string
         && branding.accentHex.matches('^#[0-9a-fA-F]{6}$')
         && isValidNullableString(branding, 'bio', 400)
@@ -461,8 +484,9 @@ service cloud.firestore {
 
     function isValidTacticalBoard(data) {
       return hasOnlyAllowedFields(data, [
-          'id', 'coachId', 'title', 'description', 'pitchType',
-          'durationPerStepMs', 'steps', 'tags', 'createdAt', 'updatedAt'
+          'id', 'coachId', 'title', 'description', 'sport', 'pitchType',
+          'durationPerStepMs', 'steps', 'tags', 'assignedClientIds',
+          'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(data, [
           'coachId', 'title', 'pitchType', 'durationPerStepMs',
@@ -472,11 +496,35 @@ service cloud.firestore {
         && isNonEmptyString(data.coachId, 128)
         && isNonEmptyString(data.title, 160)
         && isValidNullableString(data, 'description', 2000)
+        && (!('sport' in data) || data.sport == null
+            || data.sport in ['football', 'futsal', 'basketball', 'rugby', 'hockey'])
         && data.pitchType in ['full', 'half']
         && data.durationPerStepMs is number
         && data.durationPerStepMs >= 200 && data.durationPerStepMs <= 30000
         && data.steps is list && data.steps.size() >= 1 && data.steps.size() <= 50
         && isValidOptionalList(data, 'tags', 20)
+        && isValidOptionalList(data, 'assignedClientIds', 200)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTacticalFolder(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'coachId', 'name', 'description', 'sport', 'boardIds',
+          'assignedClientIds', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'coachId', 'name', 'boardIds', 'assignedClientIds',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidNullableString(data, 'id', 128)
+        && isNonEmptyString(data.coachId, 128)
+        && isNonEmptyString(data.name, 120)
+        && isValidNullableString(data, 'description', 1000)
+        && (!('sport' in data) || data.sport == null
+            || data.sport in ['football', 'futsal', 'basketball', 'rugby', 'hockey'])
+        && data.boardIds is list && data.boardIds.size() <= 100
+        && data.assignedClientIds is list && data.assignedClientIds.size() <= 200
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
     }
@@ -619,6 +667,28 @@ service cloud.firestore {
         && isValidOptionalTimestamp(data, 'updatedAt');
     }
 
+    function isValidCoachParameters(data) {
+      return hasOnlyAllowedFields(data, [
+          'coachId', 'muscles', 'equipment', 'categories',
+          'runningKindsContinuous', 'runningKindsBlocks',
+          'benchmarkCategories', 'blockFormats', 'metricTypes',
+          'romPresets', 'benchmarkPresets', 'updatedAt'
+        ])
+        && hasRequiredFields(data, ['coachId', 'updatedAt'])
+        && isNonEmptyString(data.coachId, 128)
+        && isValidOptionalList(data, 'muscles', 200)
+        && isValidOptionalList(data, 'equipment', 200)
+        && isValidOptionalList(data, 'categories', 200)
+        && isValidOptionalList(data, 'runningKindsContinuous', 200)
+        && isValidOptionalList(data, 'runningKindsBlocks', 200)
+        && isValidOptionalList(data, 'benchmarkCategories', 200)
+        && isValidOptionalList(data, 'blockFormats', 200)
+        && isValidOptionalList(data, 'metricTypes', 200)
+        && isValidOptionalList(data, 'romPresets', 200)
+        && isValidOptionalList(data, 'benchmarkPresets', 200)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
     // ===============================================================
     // Collection: users/{uid}
     // ===============================================================
@@ -730,6 +800,7 @@ service cloud.firestore {
       // -------------------------------------------------------------
       match /bodyMetrics/{metricId} {
         allow read: if (isActiveClient() && request.auth.uid == uid)
+          || ((isCoach() || isMaster()) && request.auth.uid == uid)
           || isMaster()
           || (isCoach() && isAssignedCoachOf(uid));
 
@@ -737,6 +808,7 @@ service cloud.firestore {
           && request.resource.data.recordedBy == request.auth.uid
           && (
             (isActiveClient() && request.auth.uid == uid)
+            || ((isCoach() || isMaster()) && request.auth.uid == uid)
             || ((isCoach() || isMaster()) && isAssignedCoachOf(uid))
           );
 
@@ -744,6 +816,7 @@ service cloud.firestore {
           && areImmutableFieldsUnchanged(['recordedBy', 'createdAt'])
           && (
             (isActiveClient() && request.auth.uid == uid)
+            || ((isCoach() || isMaster()) && request.auth.uid == uid)
             || ((isCoach() || isMaster()) && isAssignedCoachOf(uid))
           );
 
@@ -822,6 +895,30 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Collection: tacticalFolders/{folderId}
+    // ===============================================================
+    match /tacticalFolders/{folderId} {
+      allow read: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid)
+        || (isActiveClient()
+            && resource.data.coachId == request.auth.token.coachId
+            && request.auth.uid in resource.data.assignedClientIds);
+
+      allow create: if (isCoach() || isMaster())
+        && request.resource.data.coachId == request.auth.uid
+        && isValidTacticalFolder(request.resource.data);
+
+      allow update: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid
+        && request.resource.data.coachId == request.auth.uid
+        && areImmutableFieldsUnchanged(['coachId', 'createdAt'])
+        && isValidTacticalFolder(request.resource.data);
+
+      allow delete: if (isCoach() || isMaster())
+        && resource.data.coachId == request.auth.uid;
+    }
+
+    // ===============================================================
     // Collection: templates/{templateId}
     // ===============================================================
     match /templates/{templateId} {
@@ -852,7 +949,8 @@ service cloud.firestore {
 
       allow create: if (isCoach() || isMaster())
         && request.resource.data.coachId == request.auth.uid
-        && isValidScheduledSession(request.resource.data);
+        && isValidScheduledSession(request.resource.data)
+        && (isAssignedCoachOf(request.resource.data.clientId) || request.resource.data.clientId == request.auth.uid);
 
       allow update: if isValidScheduledSession(request.resource.data)
         && (
@@ -896,6 +994,7 @@ service cloud.firestore {
           || (
             (isCoach() || isMaster())
             && request.resource.data.coachId == request.auth.uid
+            && (isAssignedCoachOf(request.resource.data.clientId) || request.resource.data.clientId == request.auth.uid)
             && request.resource.data.completedByUid == request.auth.uid
             && request.resource.data.completedByRole == request.auth.token.role
           )
@@ -931,6 +1030,33 @@ service cloud.firestore {
         && isValidNotification(request.resource.data);
 
       allow delete: if false;
+    }
+
+    // ===============================================================
+    // Collection: coachParameters/{coachId}
+    // ===============================================================
+    match /coachParameters/{coachId} {
+      allow get: if isMaster()
+        || (isCoach() && request.auth.uid == coachId)
+        || (isActiveClient()
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coachId == coachId);
+
+      allow list: if isMaster()
+        || (isCoach() && resource.data.coachId == request.auth.uid)
+        || (isActiveClient()
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coachId == resource.data.coachId);
+
+      allow create: if (isMaster() || (isCoach() && request.auth.uid == coachId))
+        && request.resource.data.coachId == coachId
+        && isValidCoachParameters(request.resource.data);
+
+      allow update: if (isMaster() || (isCoach() && request.auth.uid == coachId))
+        && request.resource.data.coachId == coachId
+        && areImmutableFieldsUnchanged(['coachId'])
+        && isValidCoachParameters(request.resource.data);
+
+      allow delete: if isMaster()
+        || (isCoach() && request.auth.uid == coachId);
     }
 
     // ===============================================================

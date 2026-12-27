@@ -16,15 +16,23 @@ import {
 } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebaseAuth, getFirebaseDb } from "@/lib/firebase/client";
+import { clearAllClientCache } from "@/lib/cache/client-cache";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { DEFAULT_ACCENT_HEX, DEFAULT_BRAND_NAME } from "@/lib/theme/color-engine";
-import type { CoachBranding, UserDoc } from "@/types/user";
+import type { CoachBranding, InactiveReason, UserDoc } from "@/types/user";
+
+function isDeactivationTimeReached(iso?: string | null): boolean {
+  if (!iso) return false;
+  const ms = Date.parse(iso);
+  return !Number.isNaN(ms) && ms <= Date.now();
+}
 
 interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
   profile: UserDoc | null;
   coachBranding: CoachBranding | null;
   isAccountActive: boolean;
+  inactiveReason: InactiveReason;
   loading: boolean;
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
   refreshProfile: () => Promise<void>;
@@ -32,12 +40,21 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const AUTH_CACHE_PREFIX = "df_cached_auth_";
+
+interface CachedAuthSnapshot {
+  profile: UserDoc;
+  coachBranding: CoachBranding | null;
+  isAccountActive: boolean;
+  inactiveReason?: InactiveReason;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [coachBranding, setCoachBranding] = useState<CoachBranding | null>(null);
   const [isAccountActive, setIsAccountActive] = useState<boolean>(true);
+  const [inactiveReason, setInactiveReason] = useState<InactiveReason>(null);
   const [loading, setLoading] = useState<boolean>(() =>
     Boolean(process.env.NEXT_PUBLIC_FIREBASE_API_KEY)
   );
@@ -50,13 +67,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(null);
         setCoachBranding(null);
         setIsAccountActive(true);
-        setBrandIdentity({
-          brandName: DEFAULT_BRAND_NAME,
-          logoUrl: null,
-          accentHex: DEFAULT_ACCENT_HEX,
-        });
+        setInactiveReason(null);
+        const onBrandedLoginRoute =
+          typeof window !== "undefined" &&
+          window.location.pathname.startsWith("/login/");
+        if (!onBrandedLoginRoute) {
+          setBrandIdentity({
+            brandName: DEFAULT_BRAND_NAME,
+            logoUrl: null,
+            accentHex: DEFAULT_ACCENT_HEX,
+          });
+        }
         setLoading(false);
         return;
+      }
+
+      // Instant stale-while-revalidate hydration from localStorage so UI renders in 0ms
+      let hydratedFromCache = false;
+      try {
+        if (typeof window !== "undefined") {
+          const raw = window.localStorage.getItem(
+            `${AUTH_CACHE_PREFIX}${user.uid}`
+          );
+          if (raw) {
+            const cached = JSON.parse(raw) as CachedAuthSnapshot;
+            if (cached?.profile?.uid === user.uid) {
+              setProfile(cached.profile);
+              setCoachBranding(cached.coachBranding);
+              setIsAccountActive(cached.isAccountActive);
+              setInactiveReason(cached.inactiveReason ?? null);
+              if (cached.coachBranding) {
+                setBrandIdentity({
+                  brandName:
+                    cached.coachBranding.brandName || DEFAULT_BRAND_NAME,
+                  logoUrl: cached.coachBranding.logoUrl ?? null,
+                  accentHex:
+                    cached.coachBranding.accentHex || DEFAULT_ACCENT_HEX,
+                });
+              }
+              setLoading(false);
+              hydratedFromCache = true;
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed cache
       }
 
       try {
@@ -73,15 +128,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const userData = userSnap.data() as UserDoc;
         setProfile(userData);
 
-        let active = Boolean(userData.active);
+        let active =
+          Boolean(userData.active) &&
+          !isDeactivationTimeReached(userData.deactivationScheduledAt);
+        let nextInactiveReason: InactiveReason = active ? null : "self";
         let resolvedBranding: CoachBranding | null = null;
 
         if (userData.role === "client" && userData.coachId) {
           const coachSnap = await getDoc(doc(db, "users", userData.coachId));
           if (coachSnap.exists()) {
             const coachData = coachSnap.data() as UserDoc;
-            if (!coachData.active) {
+            const coachInactive =
+              !coachData.active ||
+              isDeactivationTimeReached(coachData.deactivationScheduledAt);
+            if (coachInactive) {
               active = false;
+              // Only mark as coach_inactive when the student's own account is active
+              if (nextInactiveReason === null) {
+                nextInactiveReason = "coach_inactive";
+              }
             }
             resolvedBranding = coachData.branding ?? null;
           }
@@ -90,7 +155,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         setIsAccountActive(active);
+        setInactiveReason(nextInactiveReason);
         setCoachBranding(resolvedBranding);
+
+        try {
+          if (typeof window !== "undefined") {
+            const snap: CachedAuthSnapshot = {
+              profile: userData,
+              coachBranding: resolvedBranding,
+              isAccountActive: active,
+              inactiveReason: nextInactiveReason,
+            };
+            window.localStorage.setItem(
+              `${AUTH_CACHE_PREFIX}${user.uid}`,
+              JSON.stringify(snap)
+            );
+          }
+        } catch {
+          // Ignore localStorage quota issues
+        }
 
         if (resolvedBranding) {
           setBrandIdentity({
@@ -101,7 +184,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch (err) {
         console.error("[AuthProvider] Failed to load profile:", err);
-        setProfile(null);
+        if (!hydratedFromCache) {
+          setProfile(null);
+        }
       } finally {
         setLoading(false);
       }
@@ -137,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [firebaseUser, loadUserProfile]);
 
   const signOut = useCallback(async () => {
+    clearAllClientCache();
     const auth = getFirebaseAuth();
     await firebaseSignOut(auth);
   }, []);
@@ -147,6 +233,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile,
       coachBranding,
       isAccountActive,
+      inactiveReason,
       loading,
       getIdToken,
       refreshProfile,
@@ -157,6 +244,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile,
       coachBranding,
       isAccountActive,
+      inactiveReason,
       loading,
       getIdToken,
       refreshProfile,

@@ -14,38 +14,38 @@ import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
 const CLIENT_TOUR_STEPS = [
   {
     title: "1 · Programación semanal (Hoy)",
-    body: "Cada lunes a las 00:00 se habilita tu semana actual. Podés tocar cualquier día de la barra semanal para revisar o completar tus sesiones.",
+    body: "Cada lunes a las 00:00 se habilita tu semana actual. Puedes tocar cualquier día de la barra semanal para revisar o completar tus sesiones.",
   },
   {
     title: "2 · Dos vistas al entrenar",
-    body: "Durante tu sesión podés alternar entre 'Ejercicio actual' (paso a paso) y 'Rutina completa', registrando pesos reales y usando el cronómetro de descanso en ambas.",
+    body: "Durante tu sesión puedes alternar entre 'Ejercicio actual' (paso a paso) y 'Rutina completa', registrando pesos reales y usando el cronómetro de descanso en ambas.",
   },
   {
     title: "3 · Confirmación e historial",
-    body: "Al finalizar revisarás el resumen antes de cerrar definitivamente. Una vez cerrada, podés agregar notas o consultar tu calendario mensual y récords personales.",
+    body: "Al finalizar revisarás el resumen antes de cerrar definitivamente. Una vez cerrada, puedes agregar notas o consultar tu calendario mensual y récords personales.",
   },
   {
     title: "4 · Entrenamiento presencial y offline",
-    body: "Si entrenás en vivo con tu entrenador, él puede registrar tus cargas bloqueando tu sesión para evitar duplicados. Además podés entrenar sin señal con sincronización automática.",
+    body: "Si entrenas en vivo con tu entrenador, él puede registrar tus cargas bloqueando tu sesión para evitar duplicados. Además puedes entrenar sin señal con sincronización automática.",
   },
 ];
 
 const COACH_TOUR_STEPS = [
   {
     title: "1 · Gestión de alumnos y pagos",
-    body: "Creá alumnos con clave temporal o enlace de acceso, controlá su estado activo/inactivo y configurá recordatorios de pago opcionales.",
+    body: "Crea alumnos con clave temporal o enlace de acceso, controla su estado activo/inactivo y configura recordatorios de pago opcionales.",
   },
   {
     title: "2 · Biblioteca y pizarras tácticas",
-    body: "Combiná el catálogo global en español con tus ejercicios propios, videos de YouTube y pizarras tácticas animadas de cancha.",
+    body: "Combina el catálogo global en español con tus ejercicios propios, videos de YouTube y pizarras tácticas animadas de cancha.",
   },
   {
     title: "3 · Planificador reutilizable",
-    body: "Armá semanas futuras por adelantado (tus alumnos solo ven la semana vigente) y reutilizá bloques, rutinas, días o semanas completas.",
+    body: "Arma semanas futuras por adelantado (tus alumnos solo ven la semana vigente) y reutiliza bloques, rutinas, días o semanas completas.",
   },
   {
     title: "4 · Modo presencial y reportes",
-    body: "Desde tu celular podés dirigir sesiones en vivo registrando cargas por el alumno, y desde PC exportar reportes a PDF o Excel.",
+    body: "Desde tu celular puedes dirigir sesiones en vivo registrando cargas por el alumno, y desde PC exportar reportes a PDF o Excel.",
   },
 ];
 
@@ -146,16 +146,36 @@ function OnboardingFlow({
       const user = getFirebaseAuth().currentUser;
       if (!user) throw new Error("No active session");
       await updatePassword(user, newPassword);
+      // Refresh ID token after password change so Firestore write uses fresh credentials
+      await user.getIdToken(true);
       await updateDoc(doc(getFirebaseDb(), "users", user.uid), {
         mustChangePassword: false,
         updatedAt: new Date().toISOString(),
       });
       await refreshProfile();
-      setStep("profile");
-    } catch {
-      setError(
-        "No se pudo actualizar la contraseña. Cerrá sesión e ingresá nuevamente si tu sesión expiró."
-      );
+      if (profile.onboardingCompleted) {
+        router.replace(isClient ? "/hoy" : "/coach");
+      } else {
+        setStep("profile");
+      }
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: string }).code)
+          : "";
+      if (code === "auth/requires-recent-login") {
+        setError(
+          "Tu sesión lleva demasiado tiempo abierta. Cierra sesión, vuelve a entrar con tu clave temporal e inténtalo de nuevo."
+        );
+      } else if (code === "auth/weak-password") {
+        setError(
+          "La contraseña es muy débil. Usa al menos 8 caracteres combinando letras y números."
+        );
+      } else {
+        setError(
+          "No se pudo actualizar la contraseña. Cierra sesión e ingresa nuevamente."
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -236,10 +256,10 @@ function OnboardingFlow({
           <form onSubmit={handlePasswordStep} className="space-y-4">
             <div>
               <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-                ACTUALIZÁ TU CONTRASEÑA
+                ACTUALIZA TU CONTRASEÑA
               </h1>
               <p className="text-xs text-muted-foreground mt-1">
-                Ingresaste con una clave temporal. Definí tu contraseña personal
+                Ingresaste con una clave temporal. Define tu contraseña personal
                 para continuar.
               </p>
             </div>
@@ -286,11 +306,11 @@ function OnboardingFlow({
           <form onSubmit={handleProfileStep} className="space-y-4">
             <div>
               <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-                {isClient ? "DATOS INICIALES" : "CONFIGURÁ TU SUBMARCA"}
+                {isClient ? "DATOS INICIALES" : "CONFIGURA TU SUBMARCA"}
               </h1>
               <p className="text-xs text-muted-foreground mt-1">
                 {isClient
-                  ? "Completá estos datos opcionales para personalizar tus registros."
+                  ? "Completa estos datos opcionales para personalizar tus registros."
                   : "Tus alumnos verán este nombre y color de marca al iniciar sesión."}
               </p>
             </div>

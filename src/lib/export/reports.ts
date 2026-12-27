@@ -98,7 +98,127 @@ function escapeHtml(value: unknown): string {
 }
 
 /**
- * Opens a clean print-to-PDF report window containing the client's weekly
+ * Opens an in-app full-screen Print/PDF preview overlay with a sticky toolbar
+ * (Volver, Imprimir / Guardar PDF, Descargar) so standalone PWAs (iOS/Android)
+ * never trap the user inside an external WebView without a back button.
+ */
+function openPwaPrintPreview(html: string, filenameBase: string) {
+  if (typeof document === "undefined") return;
+
+  const existing = document.getElementById("df-pwa-pdf-preview");
+  if (existing) existing.remove();
+
+  const prevOverflow = document.body.style.overflow;
+  document.body.style.overflow = "hidden";
+
+  const overlay = document.createElement("div");
+  overlay.id = "df-pwa-pdf-preview";
+  overlay.style.cssText =
+    "position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;background:#09090b;color:#fafafa;font-family:system-ui,-apple-system,sans-serif;";
+
+  const toolbar = document.createElement("div");
+  toolbar.style.cssText =
+    "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 10px) max(14px,env(safe-area-inset-right,0px)) 10px max(14px,env(safe-area-inset-left,0px));border-bottom:1px solid #27272a;background:#09090b;flex-shrink:0;flex-wrap:wrap;";
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.textContent = "← Volver";
+  closeBtn.style.cssText =
+    "height:36px;padding:0 14px;border-radius:9999px;border:1px solid #3f3f46;background:#18181b;color:#fafafa;font-size:12px;font-weight:700;cursor:pointer;";
+
+  const actionsWrap = document.createElement("div");
+  actionsWrap.style.cssText = "display:flex;align-items:center;gap:8px;";
+
+  const downloadBtn = document.createElement("button");
+  downloadBtn.type = "button";
+  downloadBtn.textContent = "Guardar / Compartir";
+  downloadBtn.style.cssText =
+    "height:36px;padding:0 14px;border-radius:9999px;border:1px solid #3f3f46;background:#18181b;color:#fafafa;font-size:12px;font-weight:700;cursor:pointer;";
+
+  const printBtn = document.createElement("button");
+  printBtn.type = "button";
+  printBtn.textContent = "Imprimir / PDF";
+  printBtn.style.cssText =
+    "height:36px;padding:0 16px;border-radius:9999px;border:none;background:#d4ff00;color:#09090b;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;cursor:pointer;";
+
+  const iframe = document.createElement("iframe");
+  iframe.title = filenameBase;
+  iframe.style.cssText =
+    "flex:1;width:100%;border:0;background:#ffffff;";
+  iframe.srcdoc = html;
+
+  const cleanup = () => {
+    window.removeEventListener("keydown", onKeyDown);
+    overlay.remove();
+    document.body.style.overflow = prevOverflow;
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") cleanup();
+  };
+  window.addEventListener("keydown", onKeyDown);
+
+  closeBtn.addEventListener("click", cleanup);
+
+  printBtn.addEventListener("click", () => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch {
+      window.print();
+    }
+  });
+
+  downloadBtn.addEventListener("click", async () => {
+    const safeName =
+      filenameBase
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "") || "reporte";
+    const fileName = `${safeName}.html`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8;" });
+
+    // Prefer native Web Share Sheet on iOS/Android PWAs (Guardar en Archivos / WhatsApp)
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        const file = new File([blob], fileName, { type: "text/html" });
+        if (
+          typeof navigator.canShare === "function" &&
+          navigator.canShare({ files: [file] })
+        ) {
+          await navigator.share({
+            title: safeName,
+            files: [file],
+          });
+          return;
+        }
+      }
+    } catch {
+      // User cancelled share or unsupported — fall through to direct download
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+
+  actionsWrap.appendChild(downloadBtn);
+  actionsWrap.appendChild(printBtn);
+  toolbar.appendChild(closeBtn);
+  toolbar.appendChild(actionsWrap);
+  overlay.appendChild(toolbar);
+  overlay.appendChild(iframe);
+  document.body.appendChild(overlay);
+}
+
+/**
+ * Opens a clean print-to-PDF report preview containing the client's weekly
  * plan and recent logged loads. All user-provided strings are HTML-escaped.
  */
 export function openPrintableClientReport(
@@ -108,9 +228,6 @@ export function openPrintableClientReport(
   logs: WorkoutLogDoc[],
   range?: { from?: string; to?: string }
 ) {
-  const win = window.open("", "_blank", "width=960,height=720");
-  if (!win) return;
-
   const filteredLogs = logs.filter((l) => {
     if (range?.from && l.scheduledDate < range.from) return false;
     if (range?.to && l.scheduledDate > range.to) return false;
@@ -144,7 +261,7 @@ export function openPrintableClientReport(
 
   const safeFullName = `${escapeHtml(client.firstName)} ${escapeHtml(client.lastName)}`;
 
-  win.document.write(`<!doctype html>
+  const html = `<!doctype html>
   <html lang="es">
   <head>
     <meta charset="utf-8" />
@@ -180,11 +297,12 @@ export function openPrintableClientReport(
         ${logsHtml || "<tr><td colspan='5' style='padding:8px;color:#71717a;'>Sin registros completados.</td></tr>"}
       </tbody>
     </table>
-
-    <script>window.onload = () => window.print();</script>
   </body>
-  </html>`);
-  win.document.close();
+  </html>`;
+  openPwaPrintPreview(
+    html,
+    `reporte_${client.firstName}_${client.lastName}`
+  );
 }
 
 
@@ -211,9 +329,6 @@ export function openPrintableWeeklyPlanReport(
   weekLabel: string,
   weekSessions: ScheduledSessionDoc[]
 ) {
-  const win = window.open("", "_blank", "width=960,height=720");
-  if (!win) return;
-
   const sorted = [...weekSessions].sort((a, b) =>
     a.date.localeCompare(b.date)
   );
@@ -278,7 +393,7 @@ export function openPrintableWeeklyPlanReport(
     })
     .join("");
 
-  win.document.write(`<!doctype html>
+  const html = `<!doctype html>
   <html lang="es">
   <head>
     <meta charset="utf-8" />
@@ -296,10 +411,12 @@ export function openPrintableWeeklyPlanReport(
     <div style="margin-top:16px;">
       ${sessionsHtml || "<p style='font-size:12px;color:#71717a;'>Sin sesiones planificadas para esta semana.</p>"}
     </div>
-    <script>window.onload = () => window.print();</script>
   </body>
-  </html>`);
-  win.document.close();
+  </html>`;
+  openPwaPrintPreview(
+    html,
+    `plan_semanal_${client.firstName}_${client.lastName}`
+  );
 }
 
 export function buildWeeklyWhatsAppSummary(
@@ -313,7 +430,7 @@ export function buildWeeklyWhatsAppSummary(
   );
   const lines: string[] = [
     `*${brandName}* · Planificación ${weekLabel}`,
-    `Hola ${client.firstName}, acá tienes tu semana:`,
+    `Hola ${client.firstName}, aquí tienes tu semana:`,
     "",
   ];
   for (const s of sorted) {
@@ -409,9 +526,6 @@ export function openPrintableAssessmentReport(
   clientName: string,
   assessments: ClientAssessmentDoc[]
 ) {
-  const win = window.open("", "_blank", "width=960,height=720");
-  if (!win) return;
-
   const sorted = [...assessments].sort((a, b) => a.date.localeCompare(b.date));
   const testNames = Array.from(
     new Set(sorted.flatMap((a) => (a.benchmarks ?? []).map((b) => b.name)))
@@ -448,7 +562,7 @@ export function openPrintableAssessmentReport(
     })
     .join("");
 
-  win.document.write(`<!doctype html>
+  const html = `<!doctype html>
   <html lang="es">
   <head>
     <meta charset="utf-8" />
@@ -475,8 +589,7 @@ export function openPrintableAssessmentReport(
            <table><thead><tr><th>Prueba</th>${testHeaders}</tr></thead><tbody>${testRows}</tbody></table>`
         : ""
     }
-    <script>window.onload = () => window.print();</script>
   </body>
-  </html>`);
-  win.document.close();
+  </html>`;
+  openPwaPrintPreview(html, `evaluaciones_${clientName}`);
 }

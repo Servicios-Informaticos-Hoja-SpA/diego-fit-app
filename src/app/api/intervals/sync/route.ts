@@ -87,6 +87,13 @@ export async function PATCH(request: Request) {
         parsed.data.intervalsAthleteId?.trim() || null;
     }
     if (parsed.data.intervalsApiKey !== undefined) {
+      if (user.uid !== auth.uid) {
+        throw new ApiAuthError(
+          "Solo el propio usuario puede modificar su API Key personal de Intervals.",
+          403,
+          "FORBIDDEN"
+        );
+      }
       updatePatch.intervalsApiKey = parsed.data.intervalsApiKey?.trim() || null;
     }
 
@@ -135,7 +142,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Configurá tu Athlete ID o tu API Key personal de Intervals.icu en Mi Perfil.",
+            "Configura tu Athlete ID o tu API Key personal de Intervals.icu en Mi Perfil.",
         },
         { status: 400 }
       );
@@ -160,7 +167,7 @@ export async function POST(request: Request) {
     if (!res.ok) {
       const msg =
         res.status === 401 || res.status === 403
-          ? "Sin acceso a ese atleta en Intervals.icu. Verificá que el Athlete ID sea correcto y esté vinculado a tu cuenta."
+          ? "Sin acceso a ese atleta en Intervals.icu. Verifica que el Athlete ID sea correcto y esté vinculado a tu cuenta."
           : `Error de Intervals.icu (HTTP ${res.status}).`;
       return NextResponse.json({ error: msg }, { status: res.status });
     }

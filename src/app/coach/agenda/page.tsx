@@ -46,6 +46,12 @@ import {
   shiftWeek,
 } from "@/lib/date/santiago";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import {
+  getSwrCached,
+  invalidateCache,
+  loadCoachTemplatesCached,
+  setCached,
+} from "@/lib/cache/client-cache";
 import type {
   ScheduledSessionDoc,
   SessionType,
@@ -173,70 +179,99 @@ export default function CoachAgendaPage() {
   const [editingTodoText, setEditingTodoText] = useState("");
   const [editingTodoDate, setEditingTodoDate] = useState<string>("");
 
-  const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
+  const triggerReload = useCallback(() => {
+    if (profile) invalidateCache(`coach_agenda:${profile.uid}`);
+    setReloadTick((n) => n + 1);
+  }, [profile]);
 
   useEffect(() => {
     if (!profile) return;
     let cancelled = false;
+    const cacheKey = `coach_agenda:${profile.uid}`;
+
+    const cached = getSwrCached<{
+      clients: UserDoc[];
+      sessions: ScheduledSessionDoc[];
+      templates: TemplateDoc[];
+      todos: CoachTodoItem[];
+    }>(cacheKey, 45_000);
+
     async function load() {
+      if (cached && reloadTick === 0) {
+        await Promise.resolve();
+        if (!cancelled) {
+          setClients(cached.data.clients);
+          setSessions(cached.data.sessions);
+          setTemplates(cached.data.templates);
+          setAssignTemplateId(
+            (prev) => prev || cached.data.templates[0]?.id || ""
+          );
+          setTodos(cached.data.todos);
+          setLoading(false);
+        }
+      }
       try {
         const db = getFirebaseDb();
-        const [clientsSnap, sessSnap, tplSnap, todoRes] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, "users"),
-              where("coachId", "==", profile!.uid)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, "scheduledSessions"),
-              where("coachId", "==", profile!.uid)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, "templates"),
-              where("coachId", "==", profile!.uid)
-            )
-          ),
-          getIdToken().then((token) =>
-            token
-              ? fetch("/api/coach/todos", {
-                  headers: { Authorization: `Bearer ${token}` },
-                })
-              : null
-          ),
-        ]);
-        if (!cancelled) {
-          setClients(
-            clientsSnap.docs
-              .map((d) => ({ ...(d.data() as UserDoc), uid: d.id }))
-              .filter((u) => u.role === "client" && u.active !== false)
-              .sort((a, b) =>
-                `${a.firstName} ${a.lastName}`.localeCompare(
-                  `${b.firstName} ${b.lastName}`,
-                  "es"
-                )
+        const [clientsSnap, sessSnap, loadedTemplates, todoRes] =
+          await Promise.all([
+            getDocs(
+              query(
+                collection(db, "users"),
+                where("coachId", "==", profile!.uid)
               )
+            ),
+            getDocs(
+              query(
+                collection(db, "scheduledSessions"),
+                where("coachId", "==", profile!.uid)
+              )
+            ),
+            loadCoachTemplatesCached(profile!.uid),
+            getIdToken().then((token) =>
+              token
+                ? fetch("/api/coach/todos", {
+                    headers: { Authorization: `Bearer ${token}` },
+                  })
+                : null
+            ),
+          ]);
+        if (!cancelled) {
+          const nextClients = clientsSnap.docs
+            .map((d) => ({ ...(d.data() as UserDoc), uid: d.id }))
+            .filter((u) => u.role === "client" && u.active !== false)
+            .sort((a, b) =>
+              `${a.firstName} ${a.lastName}`.localeCompare(
+                `${b.firstName} ${b.lastName}`,
+                "es"
+              )
+            );
+          const nextSessions = sessSnap.docs.map(
+            (d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id })
           );
-          setSessions(
-            sessSnap.docs.map(
-              (d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id })
-            )
+          const nextTemplates = loadedTemplates.filter(
+            (t) => t.kind === "routine" || t.kind === "week"
           );
-          const tpls = tplSnap.docs
-            .map((d) => ({ ...(d.data() as TemplateDoc), id: d.id }))
-            .filter((t) => t.kind === "routine" || t.kind === "week");
-          setTemplates(tpls);
-          setAssignTemplateId((prev) => prev || tpls[0]?.id || "");
-        }
 
-        if (todoRes && todoRes.ok && !cancelled) {
-          const todoData = (await todoRes.json()) as {
-            items?: CoachTodoItem[];
-          };
-          setTodos(todoData.items ?? []);
+          let nextTodos = cached?.data.todos ?? [];
+          if (todoRes && todoRes.ok) {
+            const todoData = (await todoRes.json()) as {
+              items?: CoachTodoItem[];
+            };
+            nextTodos = todoData.items ?? [];
+          }
+
+          setClients(nextClients);
+          setSessions(nextSessions);
+          setTemplates(nextTemplates);
+          setAssignTemplateId((prev) => prev || nextTemplates[0]?.id || "");
+          setTodos(nextTodos);
+
+          setCached(cacheKey, {
+            clients: nextClients,
+            sessions: nextSessions,
+            templates: nextTemplates,
+            todos: nextTodos,
+          });
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -250,9 +285,10 @@ export default function CoachAgendaPage() {
 
   const clientMap = useMemo(() => {
     const m = new Map<string, UserDoc>();
+    if (profile) m.set(profile.uid, profile);
     for (const c of clients) m.set(c.uid, c);
     return m;
-  }, [clients]);
+  }, [clients, profile]);
 
   const missingThisWeek = useMemo(() => {
     const planned = new Set(
@@ -612,19 +648,50 @@ export default function CoachAgendaPage() {
   return (
     <AppShell allowedRoles={["master", "coach"]} fullWidth>
       <div className="space-y-4">
-        {/* Header + View Switch + Filters */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-border pb-3">
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight">
-            AGENDA DEL ENTRENADOR
-          </h1>
+        {/* Header + View Switch + Filters (Compact 2-row mobile bar) */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 border-b border-border pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
+              AGENDA
+              <span className="hidden sm:inline"> DEL ENTRENADOR</span>
+            </h1>
 
-          <div className="flex flex-wrap items-center gap-2">
+            <div className="lg:hidden inline-flex rounded-full border border-border bg-card p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewMode("month")}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                  viewMode === "month"
+                    ? "bg-brand-accent text-black"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Mes
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("week")}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                  viewMode === "week"
+                    ? "bg-brand-accent text-black"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Semana
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2">
             <select
               value={filterClientId}
               onChange={(e) => setFilterClientId(e.target.value)}
-              className="rounded-full border border-input bg-card px-3.5 py-1.5 text-xs font-medium h-9"
+              className="w-full lg:w-auto rounded-xl lg:rounded-full border border-input bg-card px-2.5 lg:px-3.5 py-1.5 text-xs font-medium h-9 min-w-0"
             >
-              <option value="">Todos los alumnos ({clients.length})</option>
+              <option value="">Todos ({clients.length} + yo)</option>
+              {profile && (
+                <option value={profile.uid}>Yo (Mi entreno)</option>
+              )}
               {clients.map((c) => (
                 <option key={c.uid} value={c.uid}>
                   {c.firstName} {c.lastName}
@@ -637,7 +704,7 @@ export default function CoachAgendaPage() {
               onChange={(e) =>
                 setFilterType(e.target.value as "all" | SessionType)
               }
-              className="rounded-full border border-input bg-card px-3.5 py-1.5 text-xs font-medium h-9"
+              className="w-full lg:w-auto rounded-xl lg:rounded-full border border-input bg-card px-2.5 lg:px-3.5 py-1.5 text-xs font-medium h-9 min-w-0"
             >
               <option value="all">Todos los tipos</option>
               <option value="training">Entrenamiento</option>
@@ -645,7 +712,7 @@ export default function CoachAgendaPage() {
               <option value="tactical">Táctica</option>
             </select>
 
-            <div className="inline-flex rounded-full border border-border bg-card p-1">
+            <div className="hidden lg:inline-flex rounded-full border border-border bg-card p-1">
               <button
                 type="button"
                 onClick={() => setViewMode("month")}
@@ -777,7 +844,7 @@ export default function CoachAgendaPage() {
 
         {/* CALENDAR + INTEGRATED DAY WORKSPACE (Side-by-side on desktop -> No page scroll) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <div className="lg:col-span-7">
+          <div className="lg:col-span-7 min-w-0 w-full">
             {viewMode === "month" ? (
               <div className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1035,7 +1102,7 @@ export default function CoachAgendaPage() {
           {/* RIGHT: INTEGRATED INTERACTIVE DAY WORKSPACE (No Modals, No Page Scroll) */}
           <div
             ref={workspaceRef}
-            className="lg:col-span-5 rounded-2xl border border-brand-accent/40 bg-card overflow-hidden lg:h-[580px] flex flex-col"
+            className="lg:col-span-5 min-w-0 w-full rounded-2xl border border-brand-accent/40 bg-card overflow-hidden lg:h-[580px] flex flex-col"
           >
           <div className="px-4 py-3 border-b border-border space-y-2.5 bg-secondary/15 shrink-0">
             <div>
@@ -1118,6 +1185,7 @@ export default function CoachAgendaPage() {
               ) : (
                 <div className="space-y-2.5">
                   {selectedDaySessions.map((sess) => {
+                    const isSelf = Boolean(profile && sess.clientId === profile.uid);
                     const c = clientMap.get(sess.clientId);
                     const isDone = sess.status === "completed";
                     const isEditing = editingSessionId === sess.id;
@@ -1131,10 +1199,16 @@ export default function CoachAgendaPage() {
                             <ClientAvatar client={c} size="sm" />
                             <div className="min-w-0">
                               <Link
-                                href={`/coach/alumnos/${sess.clientId}`}
+                                href={
+                                  isSelf
+                                    ? "/coach/mi-entreno"
+                                    : `/coach/alumnos/${sess.clientId}`
+                                }
                                 className="text-sm font-bold hover:underline flex items-center gap-1 truncate"
                               >
-                                {c
+                                {isSelf
+                                  ? "Yo (Mi entreno)"
+                                  : c
                                   ? `${c.firstName} ${c.lastName}`
                                   : "Alumno"}
                                 <ExternalLink className="h-3 w-3 text-muted-foreground shrink-0" />
@@ -1162,11 +1236,15 @@ export default function CoachAgendaPage() {
                           <div className="flex items-center gap-1 shrink-0">
                             {!isDone && (
                               <Link
-                                href={`/coach/sesion-en-vivo/${sess.id}`}
+                                href={
+                                  isSelf
+                                    ? `/entrenar/${sess.id}`
+                                    : `/coach/sesion-en-vivo/${sess.id}`
+                                }
                                 className="inline-flex items-center gap-1 rounded-full bg-brand-accent text-black px-2.5 py-1 text-[10px] font-bold uppercase"
                               >
                                 <Play className="h-2.5 w-2.5 fill-current" />
-                                En vivo
+                                {isSelf ? "Entrenar" : "En vivo"}
                               </Link>
                             )}
                             <button
@@ -1275,7 +1353,7 @@ export default function CoachAgendaPage() {
               {templates.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border p-5 text-center space-y-2">
                   <p className="text-xs text-muted-foreground">
-                    Todavía no tenés plantillas de rutina o semana creadas.
+                    Todavía no tienes plantillas de rutina o semana creadas.
                   </p>
                   <Link
                     href="/coach/plantillas"
@@ -1288,7 +1366,7 @@ export default function CoachAgendaPage() {
                 <div className="space-y-3.5">
                   <div className="space-y-2">
                     <label className={FIELD_LABEL_CLASS}>
-                      1. Elegí plantilla (Rutina o Semana)
+                      1. Elige plantilla (Rutina o Semana)
                     </label>
                     <select
                       value={assignTemplateId}
@@ -1311,7 +1389,7 @@ export default function CoachAgendaPage() {
                   <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className={FIELD_LABEL_CLASS}>
-                        2. Elegí alumno(s) ({assignClientIds.length})
+                        2. Elige alumno(s) ({assignClientIds.length})
                       </label>
                       <div className="flex items-center gap-2 text-xs">
                         {missingThisWeek.length > 0 && (
@@ -1346,6 +1424,32 @@ export default function CoachAgendaPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                      {profile && (() => {
+                        const selfSelected = assignClientIds.includes(profile.uid);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAssignClientIds((prev) =>
+                                selfSelected
+                                  ? prev.filter((id) => id !== profile.uid)
+                                  : [...prev, profile.uid]
+                              )
+                            }
+                            className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                              selfSelected
+                                ? "border-brand-accent bg-brand-accent/15 text-foreground"
+                                : "border-border bg-secondary/30 text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            <ClientAvatar client={profile} size="xs" />
+                            <span>Yo (Mi entreno)</span>
+                            {selfSelected && (
+                              <Check className="h-3 w-3 text-brand-accent" />
+                            )}
+                          </button>
+                        );
+                      })()}
                       {clients.map((c) => {
                         const selected = assignClientIds.includes(c.uid);
                         return (

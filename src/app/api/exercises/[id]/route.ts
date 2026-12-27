@@ -46,14 +46,14 @@ export async function PATCH(
     // Master can edit global and their own personal; coach can edit ONLY own personal
     if (existing.scope === "global" && auth.role !== "master") {
       throw new ApiAuthError(
-        "No podés editar un ejercicio global. Clonalo a tu biblioteca personal.",
+        "No puedes editar un ejercicio global. Clónalo a tu biblioteca personal.",
         403,
         "FORBIDDEN"
       );
     }
     if (existing.scope === "personal" && existing.ownerCoachId !== auth.uid) {
       throw new ApiAuthError(
-        "No tenés permisos para editar este ejercicio.",
+        "No tienes permisos para editar este ejercicio.",
         403,
         "FORBIDDEN"
       );

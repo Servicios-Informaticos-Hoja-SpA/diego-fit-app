@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
 import { getFirebaseAuth } from "@/lib/firebase/client";
 import { resetPasswordRequestSchema } from "@/lib/validations/users";
@@ -31,7 +32,7 @@ export default function ResetPasswordPage() {
       // Always display neutral confirmation to avoid user-enumeration
       setSent(true);
     } catch {
-      setError("No se pudo procesar la solicitud. Intentá nuevamente.");
+      setError("No se pudo procesar la solicitud. Intenta nuevamente.");
     }
   }
 
@@ -98,13 +99,8 @@ export default function ResetPasswordPage() {
               {isSubmitting ? "Enviando..." : "Enviar enlace"}
             </Button>
 
-            <div className="text-center">
-              <Link
-                href="/login"
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                ← Volver al inicio de sesión
-              </Link>
+            <div className="flex justify-center pt-1">
+              <BackButton label="Volver al inicio de sesión" href="/login" />
             </div>
           </form>
         )}

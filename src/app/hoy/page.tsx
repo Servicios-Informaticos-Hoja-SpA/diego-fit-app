@@ -16,6 +16,7 @@ import {
 } from "@/lib/date/santiago";
 import { openPrintableWeeklyPlanReport } from "@/lib/export/reports";
 import { getFirebaseDb } from "@/lib/firebase/client";
+import { getSwrCached, setCached } from "@/lib/cache/client-cache";
 import {
   getOfflineOutbox,
   loadOfflineWeekSnapshot,
@@ -63,7 +64,25 @@ export default function ClientTodayPage() {
   useEffect(() => {
     if (!profile) return;
     let cancelled = false;
+    const cacheKey = `client_hoy:${profile.uid}`;
+    const cached = getSwrCached<{
+      sessions: ScheduledSessionDoc[];
+      runs: RunningLogDoc[];
+    }>(cacheKey, 45_000);
+
     async function loadCurrentWeek() {
+      if (cached) {
+        await Promise.resolve();
+        if (!cancelled) {
+          const realToday = getSantiagoTodayIso();
+          setTodayIso(realToday);
+          setSelectedDate((prev) => (prev === "2026-01-05" ? realToday : prev));
+          setLoadedAtMs(Date.now());
+          setWeekSessions(cached.data.sessions);
+          setRuns(cached.data.runs);
+          setLoading(false);
+        }
+      }
       const realToday = getSantiagoTodayIso();
       const realWeekStart = getWeekStartMonday(realToday);
       const nowMs = Date.now();
@@ -75,14 +94,28 @@ export default function ClientTodayPage() {
 
       try {
         const db = getFirebaseDb();
-        // Strictly queries ONLY current week (`America/Santiago`), unlocking Mondays at 00:00
-        const snap = await getDocs(
-          query(
-            collection(db, "scheduledSessions"),
-            where("clientId", "==", profile!.uid),
-            where("weekStartDate", "==", realWeekStart)
-          )
-        );
+        // Run scheduledSessions + running logs in parallel
+        const [snap, runRes] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, "scheduledSessions"),
+              where("clientId", "==", profile!.uid),
+              where("weekStartDate", "==", realWeekStart)
+            )
+          ),
+          navigator.onLine
+            ? getIdToken()
+                .then((token) =>
+                  token
+                    ? fetch(
+                        `/api/running/logs?clientId=${encodeURIComponent(profile!.uid)}`,
+                        { headers: { Authorization: `Bearer ${token}` } }
+                      )
+                    : null
+                )
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
         const list = snap.docs
           .map((d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id }))
           .sort((a, b) => a.order - b.order);
@@ -95,10 +128,6 @@ export default function ClientTodayPage() {
         const merged = list.map((s) =>
           pendingIds.has(s.id) ? { ...s, status: "completed" as const } : s
         );
-
-        if (!cancelled) {
-          setWeekSessions(merged);
-        }
 
         const pendingRuns: RunningLogDoc[] = getOfflineOutbox(profile!.uid)
           .filter((o) => o.kind === "running_log")
@@ -121,24 +150,16 @@ export default function ClientTodayPage() {
             updatedAt: o.createdAt,
           }));
 
-        try {
-          const token = await getIdToken();
-          if (token && navigator.onLine) {
-            const runRes = await fetch(
-              `/api/running/logs?clientId=${encodeURIComponent(profile!.uid)}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            if (runRes.ok && !cancelled) {
-              const runData = (await runRes.json()) as {
-                items?: RunningLogDoc[];
-              };
-              setRuns([...pendingRuns, ...(runData.items ?? [])]);
-            }
-          } else if (!cancelled) {
-            setRuns(pendingRuns);
-          }
-        } catch {
-          if (!cancelled) setRuns(pendingRuns);
+        let nextRuns = pendingRuns;
+        if (runRes && runRes.ok) {
+          const runData = (await runRes.json()) as { items?: RunningLogDoc[] };
+          nextRuns = [...pendingRuns, ...(runData.items ?? [])];
+        }
+
+        if (!cancelled) {
+          setWeekSessions(merged);
+          setRuns(nextRuns);
+          setCached(cacheKey, { sessions: merged, runs: nextRuns });
         }
 
         // Pre-cache exercises for the current week so offline workouts always open
@@ -203,56 +224,60 @@ export default function ClientTodayPage() {
 
   return (
     <AppShell allowedRoles={["client"]}>
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
-          <div>
+      <div className="space-y-4 sm:space-y-6">
+        {/* Header (Compact on mobile so Hero Session Card sits immediately above the fold) */}
+        <div className="flex items-center justify-between gap-2 border-b border-border pb-3 sm:pb-4">
+          <div className="min-w-0">
             {isOffline && (
-              <div className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-destructive mb-1">
-                <WifiOff className="h-3.5 w-3.5" /> Sin conexión
+              <div className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-destructive mb-0.5">
+                <WifiOff className="h-3 w-3" /> Sin conexión
               </div>
             )}
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-              {selectedDayInfo.label} {selectedDayInfo.dayNumber} · PROGRAMACIÓN
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none truncate">
+              {selectedDayInfo.label} {selectedDayInfo.dayNumber}
+              <span className="hidden sm:inline"> · PROGRAMACIÓN</span>
             </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="text-xs font-semibold text-muted-foreground tabular-metrics">
-              Cumplimiento semanal:{" "}
-              <span className="text-brand-accent">
-                {completedWeekCount} / {totalTrainingWeekCount}
+            <div className="text-[11px] sm:text-xs font-semibold text-muted-foreground tabular-metrics mt-1">
+              Semana:{" "}
+              <span className="text-brand-accent font-bold">
+                {completedWeekCount}/{totalTrainingWeekCount}
               </span>
             </div>
-            {profile && (
-              <div className="flex flex-wrap items-center gap-2">
-                {weekSessions.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openPrintableWeeklyPlanReport(
-                        profile,
-                        coachBranding?.brandName || "Diego Fit",
-                        formatWeekRangeLabel(currentWeekStart),
-                        weekSessions
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-brand-accent" />
-                    PDF semana
-                  </button>
-                )}
+          </div>
+
+          {profile && (
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {weekSessions.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setRunDrawerOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
+                  onClick={() =>
+                    openPrintableWeeklyPlanReport(
+                      profile,
+                      coachBranding?.brandName || "Diego Fit",
+                      formatWeekRangeLabel(currentWeekStart),
+                      weekSessions
+                    )
+                  }
+                  title="Exportar PDF de la semana"
+                  aria-label="Exportar PDF de la semana"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-border bg-card h-9 w-9 sm:w-auto sm:px-3.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
                 >
-                  <Plus className="h-3.5 w-3.5 text-brand-accent" />
-                  Registrar corrida
+                  <FileText className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-brand-accent shrink-0" />
+                  <span className="hidden sm:inline">PDF semana</span>
                 </button>
-              </div>
-            )}
-          </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setRunDrawerOpen(true)}
+                title="Registrar corrida"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-border bg-card h-9 px-3 sm:px-3.5 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
+              >
+                <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-brand-accent shrink-0" />
+                <span className="sm:hidden">Corrida</span>
+                <span className="hidden sm:inline">Registrar corrida</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Mon-Sun Weekly Strip with Completion Rings */}
@@ -367,7 +392,7 @@ export default function ClientTodayPage() {
               SIN SESIONES PROGRAMADAS ESTE DÍA
             </h2>
             <p className="text-sm text-muted-foreground">
-              Tocá otro día en la barra semanal superior para ver tus demás
+              Toca otro día en la barra semanal superior para ver tus demás
               sesiones de esta semana.
             </p>
           </div>
@@ -529,19 +554,20 @@ export default function ClientTodayPage() {
                           totalItemsCount === 0 ? (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <Link
-                              href="/progreso"
+                              href={`/entrenar/${sess.id}`}
                               className="inline-flex w-full h-11 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg text-xs font-extrabold uppercase tracking-wider"
                             >
-                              Registrar / Sincronizar corrida
-                            </Link>
-                            <Link
-                              href={`/entrenar/${sess.id}`}
-                              className="inline-flex w-full h-11 items-center justify-center rounded-full border border-border bg-secondary/40 text-xs font-bold uppercase tracking-wider"
-                            >
                               {sess.status === "completed"
-                                ? "Revisar sesión"
-                                : "Marcar completada"}
+                                ? "Revisar corrida"
+                                : "Ver plan y registrar corrida"}
                             </Link>
+                            <button
+                              type="button"
+                              onClick={() => setRunDrawerOpen(true)}
+                              className="inline-flex w-full h-11 items-center justify-center rounded-full border border-border bg-secondary/40 text-xs font-bold uppercase tracking-wider hover:border-brand-accent transition-colors"
+                            >
+                              Carga rápida / .GPX
+                            </button>
                           </div>
                         ) : (
                           <div className="flex flex-col sm:flex-row gap-2">
@@ -556,12 +582,13 @@ export default function ClientTodayPage() {
                                 : "Ver sesión e iniciar"}
                             </Link>
                             {sess.type === "running" && (
-                              <Link
-                                href="/progreso"
-                                className="inline-flex w-full sm:w-auto sm:px-5 h-11 items-center justify-center rounded-full border border-border bg-secondary/40 text-xs font-bold uppercase tracking-wider shrink-0"
+                              <button
+                                type="button"
+                                onClick={() => setRunDrawerOpen(true)}
+                                className="inline-flex w-full sm:w-auto sm:px-5 h-11 items-center justify-center rounded-full border border-border bg-secondary/40 text-xs font-bold uppercase tracking-wider shrink-0 hover:border-brand-accent transition-colors"
                               >
-                                Cargar corrida / .GPX
-                              </Link>
+                                Carga rápida / .GPX
+                              </button>
                             )}
                           </div>
                         )}
@@ -656,7 +683,18 @@ export default function ClientTodayPage() {
           clientId={profile.uid}
           defaultDate={selectedDate}
           onSaved={(newRun) => {
-            if (newRun) setRuns((prev) => [newRun, ...prev]);
+            if (newRun) {
+              setRuns((prev) => [newRun, ...prev]);
+              setWeekSessions((prev) =>
+                prev.map((s) =>
+                  s.date === newRun.date &&
+                  s.type === "running" &&
+                  s.status !== "completed"
+                    ? { ...s, status: "completed" }
+                    : s
+                )
+              );
+            }
           }}
         />
       )}

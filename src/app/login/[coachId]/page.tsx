@@ -150,7 +150,7 @@ function CoachBrandedLoginContent() {
 
       if (code === "auth/user-disabled") {
         setServerError(
-          "Tu cuenta se encuentra inactiva. Consultá con tu entrenador."
+          "Tu cuenta se encuentra inactiva. Consulta con tu entrenador."
         );
       } else if (
         code === "auth/invalid-credential" ||
@@ -160,10 +160,10 @@ function CoachBrandedLoginContent() {
         setServerError("Email o contraseña incorrectos.");
       } else if (code === "auth/too-many-requests") {
         setServerError(
-          "Demasiados intentos fallidos. Esperá unos minutos e intentá de nuevo."
+          "Demasiados intentos fallidos. Espera unos minutos e intenta de nuevo."
         );
       } else {
-        setServerError("No se pudo iniciar sesión. Verificá tu conexión.");
+        setServerError("No se pudo iniciar sesión. Verifica tu conexión.");
       }
     }
   }
@@ -209,7 +209,7 @@ function CoachBrandedLoginContent() {
             </h1>
             <p className="text-sm text-muted-foreground leading-relaxed">
               El enlace de acceso que abriste no corresponde a un portal activo.
-              Verificá la dirección o pedile el enlace correcto a tu entrenador.
+              Verifica la dirección o pedile el enlace correcto a tu entrenador.
             </p>
           </div>
           <div className="pt-2 border-t border-border">

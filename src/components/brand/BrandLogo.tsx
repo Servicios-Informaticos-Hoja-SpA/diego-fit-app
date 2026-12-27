@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 interface BrandLogoProps {
   brandName?: string;
   logoUrl?: string | null;
+  fallbackInitials?: string | null;
   size?: number;
   showWordmark?: boolean;
   className?: string;
@@ -42,6 +43,7 @@ export function BrandMark({
 export function BrandLogo({
   brandName = "Diego Fit",
   logoUrl,
+  fallbackInitials,
   size = 28,
   showWordmark = true,
   className,
@@ -58,6 +60,17 @@ export function BrandLogo({
           className="rounded-lg object-cover shrink-0"
           style={{ width: size, height: size }}
         />
+      ) : fallbackInitials ? (
+        <span
+          className="inline-flex items-center justify-center rounded-lg bg-brand-accent text-brand-accent-fg font-display font-extrabold uppercase leading-none shrink-0"
+          style={{
+            width: size,
+            height: size,
+            fontSize: Math.max(11, Math.round(size * 0.46)),
+          }}
+        >
+          {fallbackInitials.slice(0, 2).toUpperCase()}
+        </span>
       ) : (
         <BrandMark size={size} />
       )}

@@ -110,7 +110,7 @@ export function requireRole(
 ): void {
   if (!allowedRoles.includes(auth.role)) {
     throw new ApiAuthError(
-      "No tenés permisos para realizar esta acción.",
+      "No tienes permisos para realizar esta acción.",
       403,
       "FORBIDDEN"
     );

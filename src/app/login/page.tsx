@@ -52,7 +52,7 @@ export default function LoginPage() {
 
       if (code === "auth/user-disabled") {
         setServerError(
-          "Tu cuenta se encuentra inactiva. Consultá con tu entrenador."
+          "Tu cuenta se encuentra inactiva. Consulta con tu entrenador."
         );
       } else if (
         code === "auth/invalid-credential" ||
@@ -62,10 +62,10 @@ export default function LoginPage() {
         setServerError("Email o contraseña incorrectos.");
       } else if (code === "auth/too-many-requests") {
         setServerError(
-          "Demasiados intentos fallidos. Esperá unos minutos e intentá de nuevo."
+          "Demasiados intentos fallidos. Espera unos minutos e intenta de nuevo."
         );
       } else {
-        setServerError("No se pudo iniciar sesión. Verificá tu conexión.");
+        setServerError("No se pudo iniciar sesión. Verifica tu conexión.");
       }
     }
   }
@@ -149,7 +149,7 @@ export default function LoginPage() {
         </form>
 
         <p className="text-xs text-muted-foreground text-center border-t border-border pt-4">
-          Plataforma privada por invitación. Si no tenés credenciales, solicitalas
+          Plataforma privada por invitación. Si no tienes credenciales, solicítalas
           a tu entrenador.
         </p>
       </div>

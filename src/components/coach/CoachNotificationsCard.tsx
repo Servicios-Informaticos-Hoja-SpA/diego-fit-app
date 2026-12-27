@@ -61,12 +61,12 @@ export function CoachNotificationsCard() {
   }
 
   return (
-    <div className="rounded-2xl border border-border bg-card overflow-hidden">
-      <div className="px-4 sm:px-5 py-3.5 border-b border-border flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-border bg-card overflow-hidden h-full flex flex-col">
+      <div className="px-4 sm:px-5 py-3.5 border-b border-border flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2">
           <Bell className="h-3.5 w-3.5 text-brand-accent" />
           <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-            Notificaciones ({unread} sin leer)
+            Notificaciones de alumnos ({unread} sin leer)
           </span>
         </div>
         {items.length > 0 && (

@@ -4,10 +4,16 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import {
+  AlertTriangle,
+  CalendarClock,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
   ExternalLink,
+  KeyRound,
+  Link2,
+  Loader2,
   Pencil,
   Users,
   X,
@@ -30,11 +36,31 @@ import {
 } from "@/lib/branding/slug";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
-import type {
-  CoachSubscriptionPeriod,
-  PaginatedUsersResponse,
-  UserDoc,
+import {
+  COACH_PLAN_LIMITS,
+  type CoachPlanTier,
+  type CoachSubscriptionPeriod,
+  type PaginatedUsersResponse,
+  type UserDoc,
 } from "@/types/user";
+
+const PLAN_LABELS: Record<CoachPlanTier, string> = {
+  inicial: "Inicial (10 alumnos)",
+  pro: "Pro (25 alumnos)",
+  club: "Club (60 alumnos)",
+  ilimitado: "Ilimitado",
+};
+
+function toLocalDateTimeInput(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
+
+function getDefaultDeactivationDateTime(): string {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  return toLocalDateTimeInput(tomorrow);
+}
 
 export default function MasterCoachesPage() {
   const { profile, getIdToken } = useAuth();
@@ -59,14 +85,55 @@ export default function MasterCoachesPage() {
   const [brandName, setBrandName] = useState("");
   const [loginSlug, setLoginSlug] = useState("");
   const [accentHex, setAccentHex] = useState(DEFAULT_ACCENT_HEX);
+  const [planTier, setPlanTier] = useState<CoachPlanTier>("inicial");
   const [period, setPeriod] = useState<CoachSubscriptionPeriod>("mensual");
   const [nextDueDate, setNextDueDate] = useState("");
 
-  // Edit custom portal link modal state
+  // Edit custom portal link + plan modal state
   const [editingSlugCoach, setEditingSlugCoach] = useState<UserDoc | null>(null);
   const [editSlugValue, setEditSlugValue] = useState("");
+  const [editPlanTier, setEditPlanTier] = useState<CoachPlanTier>("inicial");
+  const [editMaxClients, setEditMaxClients] = useState<string>("10");
+  const [editPeriod, setEditPeriod] =
+    useState<CoachSubscriptionPeriod>("mensual");
+  const [editNextDueDate, setEditNextDueDate] = useState("");
   const [savingSlug, setSavingSlug] = useState(false);
   const [editSlugError, setEditSlugError] = useState<string | null>(null);
+
+  // Reset / generate password modal state
+  const [passwordModalCoach, setPasswordModalCoach] = useState<UserDoc | null>(
+    null
+  );
+  const [customTempPassword, setCustomTempPassword] = useState("");
+  const [resettingPassword, setResettingPassword] = useState<
+    "temp_password" | "reset_link" | null
+  >(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetResult, setResetResult] = useState<{
+    mode: "temp_password" | "reset_link";
+    temporaryPassword: string | null;
+    resetLink: string | null;
+  } | null>(null);
+  const [copiedCredsKey, setCopiedCredsKey] = useState<"value" | "msg" | null>(
+    null
+  );
+
+  // Deactivate / schedule deactivation double-confirm modal state
+  const [togglingCoachId, setTogglingCoachId] = useState<string | null>(null);
+  const [deactivateModalCoach, setDeactivateModalCoach] =
+    useState<UserDoc | null>(null);
+  const [deactivateStep, setDeactivateStep] = useState<"configure" | "confirm">(
+    "configure"
+  );
+  const [deactivateMode, setDeactivateMode] = useState<"now" | "scheduled">(
+    "now"
+  );
+  const [deactivateDateTime, setDeactivateDateTime] = useState("");
+  const [deactivateReason, setDeactivateReason] = useState("");
+  const [deactivateConfirmedCheck, setDeactivateConfirmedCheck] =
+    useState(false);
+  const [deactivateError, setDeactivateError] = useState<string | null>(null);
+  const [submittingDeactivation, setSubmittingDeactivation] = useState(false);
 
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -183,14 +250,12 @@ export default function MasterCoachesPage() {
             loginSlug: loginSlug.trim().replace(/-+$/, "") || null,
             accentHex,
           },
-          ...(nextDueDate
-            ? {
-                subscription: {
-                  period,
-                  nextDueDate,
-                },
-              }
-            : {}),
+          subscription: {
+            period,
+            planTier,
+            maxActiveClients: COACH_PLAN_LIMITS[planTier],
+            nextDueDate: nextDueDate || null,
+          },
         }),
       });
       const payload = await res.json();
@@ -219,26 +284,185 @@ export default function MasterCoachesPage() {
     }
   }
 
-  async function handleToggleCoach(coach: UserDoc) {
-    const token = await getIdToken();
-    if (!token) return;
-    const res = await fetch(`/api/admin/users/${coach.uid}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ active: !coach.active }),
-    });
-    if (res.ok) {
-      toast.success(
-        coach.active
-          ? `${coach.firstName} desactivado.`
-          : `${coach.firstName} reactivado.`
-      );
-      triggerReload();
+  function openDeactivateModal(coach: UserDoc) {
+    setDeactivateModalCoach(coach);
+    setDeactivateStep("configure");
+    setDeactivateMode(coach.deactivationScheduledAt ? "scheduled" : "now");
+    if (coach.deactivationScheduledAt) {
+      const dt = new Date(coach.deactivationScheduledAt);
+      if (!Number.isNaN(dt.getTime())) {
+        setDeactivateDateTime(toLocalDateTimeInput(dt));
+      } else {
+        setDeactivateDateTime("");
+      }
     } else {
-      toast.error("No se pudo actualizar el estado del entrenador.");
+      setDeactivateDateTime(getDefaultDeactivationDateTime());
+    }
+    setDeactivateReason(coach.deactivationReason ?? "");
+    setDeactivateConfirmedCheck(false);
+    setDeactivateError(null);
+  }
+
+  async function handleReactivateCoach(coach: UserDoc) {
+    setTogglingCoachId(coach.uid);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        toast.error("Sesión expirada. Vuelve a iniciar sesión.");
+        return;
+      }
+      const res = await fetch(`/api/admin/users/${coach.uid}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ active: true }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast.success(
+          `${coach.firstName} ${coach.lastName} reactivado.`,
+          payload.cascadedClientsCount
+            ? `Se restauró el acceso de ${payload.cascadedClientsCount} alumno(s) activo(s).`
+            : undefined
+        );
+        triggerReload();
+      } else {
+        toast.error(
+          payload.error || "No se pudo reactivar la cuenta del entrenador."
+        );
+      }
+    } catch {
+      toast.error("Error de conexión al reactivar el entrenador.");
+    } finally {
+      setTogglingCoachId(null);
+    }
+  }
+
+  async function handleCancelScheduledDeactivation(coach: UserDoc) {
+    setTogglingCoachId(coach.uid);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        toast.error("Sesión expirada. Vuelve a iniciar sesión.");
+        return;
+      }
+      const res = await fetch(`/api/admin/users/${coach.uid}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          deactivationScheduledAt: null,
+          deactivationReason: null,
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast.success(
+          `Baja programada de ${coach.firstName} cancelada.`
+        );
+        triggerReload();
+      } else {
+        toast.error(
+          payload.error || "No se pudo cancelar la desactivación programada."
+        );
+      }
+    } catch {
+      toast.error("Error de conexión al cancelar la baja programada.");
+    } finally {
+      setTogglingCoachId(null);
+    }
+  }
+
+  function handleContinueDeactivateStep() {
+    setDeactivateError(null);
+    if (deactivateMode === "scheduled") {
+      if (!deactivateDateTime) {
+        setDeactivateError(
+          "Elige la fecha y hora en la que se desactivará la cuenta."
+        );
+        return;
+      }
+      const targetMs = new Date(deactivateDateTime).getTime();
+      if (Number.isNaN(targetMs) || targetMs <= Date.now()) {
+        setDeactivateError("La fecha programada debe ser futura.");
+        return;
+      }
+    }
+    setDeactivateConfirmedCheck(false);
+    setDeactivateStep("confirm");
+  }
+
+  async function handleConfirmDeactivation() {
+    if (!deactivateModalCoach) return;
+    if (!deactivateConfirmedCheck) {
+      setDeactivateError("Marca la casilla de confirmación para continuar.");
+      return;
+    }
+
+    setSubmittingDeactivation(true);
+    setTogglingCoachId(deactivateModalCoach.uid);
+    setDeactivateError(null);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        setDeactivateError("Sesión expirada. Vuelve a iniciar sesión.");
+        return;
+      }
+
+      const body =
+        deactivateMode === "now"
+          ? {
+              active: false,
+              deactivationReason: deactivateReason.trim() || null,
+            }
+          : {
+              deactivationScheduledAt: new Date(
+                deactivateDateTime
+              ).toISOString(),
+              deactivationReason: deactivateReason.trim() || null,
+            };
+
+      const res = await fetch(`/api/admin/users/${deactivateModalCoach.uid}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeactivateError(
+          payload.error || "No se pudo procesar la desactivación."
+        );
+        return;
+      }
+
+      if (deactivateMode === "now") {
+        toast.success(
+          `${deactivateModalCoach.firstName} ${deactivateModalCoach.lastName} desactivado.`,
+          payload.cascadedClientsCount
+            ? `Se pausó también el acceso de ${payload.cascadedClientsCount} alumno(s).`
+            : undefined
+        );
+      } else {
+        toast.success(
+          `Baja programada para ${deactivateModalCoach.firstName}.`,
+          new Date(deactivateDateTime).toLocaleString("es-CL")
+        );
+      }
+
+      setDeactivateModalCoach(null);
+      triggerReload();
+    } catch {
+      setDeactivateError("Error de conexión al procesar la solicitud.");
+    } finally {
+      setSubmittingDeactivation(false);
+      setTogglingCoachId(null);
     }
   }
 
@@ -263,6 +487,15 @@ export default function MasterCoachesPage() {
           coach.lastName
         )
     );
+    const tier = coach.subscription?.planTier || "inicial";
+    setEditPlanTier(tier);
+    const maxC =
+      coach.subscription?.maxActiveClients !== undefined
+        ? coach.subscription.maxActiveClients
+        : COACH_PLAN_LIMITS[tier];
+    setEditMaxClients(maxC ? String(maxC) : "");
+    setEditPeriod(coach.subscription?.period || "mensual");
+    setEditNextDueDate(coach.subscription?.nextDueDate || "");
     setEditSlugError(null);
   }
 
@@ -274,9 +507,15 @@ export default function MasterCoachesPage() {
     try {
       const token = await getIdToken();
       if (!token) {
-        setEditSlugError("Sesión expirada. Volvé a iniciar sesión.");
+        setEditSlugError("Sesión expirada. Vuelve a iniciar sesión.");
         return;
       }
+      const parsedMax =
+        editPlanTier === "ilimitado"
+          ? null
+          : Number(editMaxClients) > 0
+          ? Math.round(Number(editMaxClients))
+          : COACH_PLAN_LIMITS[editPlanTier];
       const res = await fetch(`/api/admin/users/${editingSlugCoach.uid}`, {
         method: "PATCH",
         headers: {
@@ -287,12 +526,18 @@ export default function MasterCoachesPage() {
           branding: {
             loginSlug: editSlugValue.trim().replace(/-+$/, "") || null,
           },
+          subscription: {
+            period: editPeriod,
+            planTier: editPlanTier,
+            maxActiveClients: parsedMax,
+            nextDueDate: editNextDueDate || null,
+          },
         }),
       });
       const payload = await res.json();
       if (!res.ok) {
         setEditSlugError(
-          payload.error || "No se pudo actualizar el enlace personalizado."
+          payload.error || "No se pudo actualizar la configuración del entrenador."
         );
         return;
       }
@@ -300,29 +545,142 @@ export default function MasterCoachesPage() {
       setEditingSlugCoach(null);
       toast.success(
         nextSlug
-          ? `Enlace actualizado a /login/${nextSlug}.`
-          : "Enlace del portal actualizado."
+          ? `Configuración guardada · Portal /login/${nextSlug}.`
+          : "Configuración del entrenador actualizada."
       );
       triggerReload();
     } catch {
-      setEditSlugError("Error de conexión al guardar el enlace.");
+      setEditSlugError("Error de conexión al guardar.");
     } finally {
       setSavingSlug(false);
     }
   }
 
+  function openPasswordModal(coach: UserDoc) {
+    setPasswordModalCoach(coach);
+    setCustomTempPassword("");
+    setResetError(null);
+    setResetResult(null);
+    setCopiedCredsKey(null);
+  }
+
+  async function handleResetCoachPassword(
+    mode: "temp_password" | "reset_link"
+  ) {
+    if (!passwordModalCoach) return;
+    setResetError(null);
+    const trimmedCustom = customTempPassword.trim();
+    if (
+      mode === "temp_password" &&
+      trimmedCustom.length > 0 &&
+      trimmedCustom.length < 8
+    ) {
+      setResetError(
+        "La clave personalizada debe tener al menos 8 caracteres (o déjala vacía para generar una automática)."
+      );
+      return;
+    }
+
+    setResettingPassword(mode);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        setResetError("Sesión expirada. Vuelve a iniciar sesión.");
+        return;
+      }
+      const bodyPayload: {
+        mode: "temp_password" | "reset_link";
+        temporaryPassword?: string;
+      } = { mode };
+      if (mode === "temp_password" && trimmedCustom.length >= 8) {
+        bodyPayload.temporaryPassword = trimmedCustom;
+      }
+
+      const res = await fetch(
+        `/api/admin/users/${passwordModalCoach.uid}/reset-password`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(bodyPayload),
+        }
+      );
+      const payload = await res.json();
+      if (!res.ok) {
+        setResetError(
+          payload.error || "No se pudo actualizar la contraseña del entrenador."
+        );
+        return;
+      }
+
+      setResetResult({
+        mode: payload.mode,
+        temporaryPassword: payload.temporaryPassword ?? null,
+        resetLink: payload.resetLink ?? null,
+      });
+      setCopiedCredsKey(null);
+      setCustomTempPassword("");
+      toast.success(
+        mode === "temp_password"
+          ? "Nueva clave temporal generada."
+          : "Enlace de recuperación generado."
+      );
+    } catch {
+      setResetError("Error de conexión al generar las credenciales.");
+    } finally {
+      setResettingPassword(null);
+    }
+  }
+
+  async function copyCoachCreds(kind: "value" | "msg") {
+    if (!passwordModalCoach || !resetResult || typeof window === "undefined") {
+      return;
+    }
+    const value =
+      resetResult.mode === "temp_password"
+        ? resetResult.temporaryPassword || ""
+        : resetResult.resetLink || "";
+    const loginPath = `/login/${
+      passwordModalCoach.branding?.loginSlug || passwordModalCoach.uid
+    }`;
+    const fullUrl = `${window.location.origin}${loginPath}`;
+    const text =
+      kind === "value"
+        ? value
+        : resetResult.mode === "temp_password"
+          ? `Hola ${passwordModalCoach.firstName}, te generé una nueva clave temporal para tu cuenta de entrenador:\nPortal: ${fullUrl}\nCorreo: ${passwordModalCoach.email}\nClave temporal: ${value}\nAl ingresar te pedirá cambiarla.`
+          : `Hola ${passwordModalCoach.firstName}, usa este enlace para restablecer la contraseña de tu cuenta de entrenador (${passwordModalCoach.email}):\n${value}`;
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCredsKey(kind);
+      toast.success(
+        kind === "value" ? "Copiado al portapapeles." : "Mensaje listo para enviar."
+      );
+    } catch {
+      toast.error("No se pudo copiar al portapapeles.");
+    }
+  }
+
   return (
     <AppShell allowedRoles={["master"]}>
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+      <div className="space-y-4 sm:space-y-6">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
             ENTRENADORES
           </h1>
           <Button
             onClick={() => setShowCreate((v) => !v)}
-            className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
+            className="rounded-full font-bold uppercase tracking-wider px-3.5 sm:px-5 h-8 sm:h-10 text-[11px] sm:text-xs shrink-0"
           >
-            {showCreate ? "Cerrar formulario" : "+ Nuevo entrenador"}
+            {showCreate ? "Cerrar" : (
+              <>
+                <span className="sm:hidden">+ Nuevo</span>
+                <span className="hidden sm:inline">+ Nuevo entrenador</span>
+              </>
+            )}
           </Button>
         </div>
 
@@ -451,7 +809,7 @@ export default function MasterCoachesPage() {
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  Si lo dejás vacío, se genera automáticamente un enlace corto único sin choques.
+                  Si lo dejas vacío, se genera automáticamente un enlace corto único sin choques.
                 </p>
               </div>
 
@@ -481,9 +839,23 @@ export default function MasterCoachesPage() {
             </FormSection>
 
             <FormSection
-              title="3. Suscripción / Subarriendo (opcional)"
-              description="Referencia interna para tu control de vencimientos."
+              title="3. Plan y Suscripción"
+              description="Define el límite de alumnos activos y el ciclo de subarriendo."
             >
+              <div>
+                <label className={FIELD_LABEL_CLASS}>Plan de cupo *</label>
+                <select
+                  value={planTier}
+                  onChange={(e) => setPlanTier(e.target.value as CoachPlanTier)}
+                  className={FIELD_INPUT_CLASS}
+                >
+                  {(Object.keys(PLAN_LABELS) as CoachPlanTier[]).map((t) => (
+                    <option key={t} value={t}>
+                      {PLAN_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label className={FIELD_LABEL_CLASS}>Período</label>
                 <SegmentedControl
@@ -595,7 +967,7 @@ export default function MasterCoachesPage() {
                             <button
                               type="button"
                               onClick={() => openEditSlugModal(coach)}
-                              title="Personalizar enlace corto del portal"
+                              title="Configurar enlace corto y plan de alumnos"
                               className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
                                 !coach.branding?.loginSlug
                                   ? "border-brand-accent-border bg-brand-accent-soft text-brand-accent hover:bg-brand-accent hover:text-brand-accent-fg"
@@ -603,9 +975,7 @@ export default function MasterCoachesPage() {
                               }`}
                             >
                               <Pencil className="h-2.5 w-2.5" />
-                              {coach.branding?.loginSlug
-                                ? "Editar enlace"
-                                : "Personalizar enlace"}
+                              Editar enlace / plan
                             </button>
                             {coach.subscription?.nextDueDate && (
                               <span>
@@ -618,9 +988,15 @@ export default function MasterCoachesPage() {
                             <span>
                               Alumnos:{" "}
                               <strong className="text-foreground">
-                                {activeClientsCount}/{coachClients.length}
+                                {activeClientsCount}
+                                {coach.subscription?.maxActiveClients
+                                  ? `/${coach.subscription.maxActiveClients}`
+                                  : ""}
                               </strong>{" "}
                               activos
+                              {coach.subscription?.planTier
+                                ? ` · Plan ${coach.subscription.planTier.toUpperCase()}`
+                                : ""}
                             </span>
                             <span>
                               Entrenamientos registrados:{" "}
@@ -628,18 +1004,52 @@ export default function MasterCoachesPage() {
                                 {completedLogs}
                               </strong>
                             </span>
+                            {coach.active && coach.deactivationScheduledAt && (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-400">
+                                <CalendarClock className="h-3 w-3 shrink-0" />
+                                Baja programada:{" "}
+                                {new Date(
+                                  coach.deactivationScheduledAt
+                                ).toLocaleString("es-CL", {
+                                  dateStyle: "short",
+                                  timeStyle: "short",
+                                })}
+                                <button
+                                  type="button"
+                                  disabled={togglingCoachId === coach.uid}
+                                  onClick={() =>
+                                    void handleCancelScheduledDeactivation(
+                                      coach
+                                    )
+                                  }
+                                  className="ml-1 underline hover:text-amber-300 disabled:opacity-50"
+                                >
+                                  Cancelar
+                                </button>
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 shrink-0 w-full lg:w-[300px]">
+                      <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0 w-full lg:w-auto">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openPasswordModal(coach)}
+                          title="Reiniciar o generar nueva contraseña"
+                          className="h-9 rounded-lg text-xs justify-center gap-1.5 whitespace-nowrap col-span-2 sm:col-span-1"
+                        >
+                          <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                          <span>Clave</span>
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() =>
                             setExpandedCoachId(isExpanded ? null : coach.uid)
                           }
-                          className="h-9 w-full rounded-lg text-xs justify-center gap-1.5 whitespace-nowrap"
+                          className="h-9 rounded-lg text-xs justify-center gap-1.5 whitespace-nowrap"
                         >
                           <Users className="h-3.5 w-3.5 shrink-0" />
                           <span>Alumnos ({coachClients.length})</span>
@@ -650,12 +1060,32 @@ export default function MasterCoachesPage() {
                           )}
                         </Button>
                         <Button
-                          variant="outline"
+                          variant={coach.active ? "outline" : "default"}
                           size="sm"
-                          onClick={() => handleToggleCoach(coach)}
-                          className="h-9 w-full rounded-lg text-xs justify-center whitespace-nowrap"
+                          disabled={togglingCoachId === coach.uid}
+                          onClick={() =>
+                            coach.active
+                              ? openDeactivateModal(coach)
+                              : void handleReactivateCoach(coach)
+                          }
+                          className={`h-9 rounded-lg text-xs justify-center gap-1.5 whitespace-nowrap ${
+                            coach.active
+                              ? "hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
+                              : ""
+                          }`}
                         >
-                          {coach.active ? "Desactivar" : "Reactivar"}
+                          {togglingCoachId === coach.uid && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          )}
+                          <span>
+                            {togglingCoachId === coach.uid
+                              ? coach.active
+                                ? "Desactivando..."
+                                : "Reactivando..."
+                              : coach.active
+                                ? "Desactivar"
+                                : "Reactivar"}
+                          </span>
                         </Button>
                       </div>
                     </div>
@@ -738,7 +1168,7 @@ export default function MasterCoachesPage() {
             <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
               <div>
                 <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
-                  ENLACE DE ACCESO
+                  CONFIGURAR ENTRENADOR
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {editingSlugCoach.firstName} {editingSlugCoach.lastName}
@@ -758,29 +1188,98 @@ export default function MasterCoachesPage() {
               </button>
             </div>
 
-            <div className="space-y-2">
-              <label htmlFor="edit-coach-slug" className={FIELD_LABEL_CLASS}>
-                Enlace corto único
-              </label>
-              <div className="flex items-center rounded-xl border border-input bg-secondary/40 overflow-hidden focus-within:ring-2 focus-within:ring-ring">
-                <span className="px-3 text-xs font-mono text-muted-foreground border-r border-border select-none">
-                  /login/
-                </span>
-                <input
-                  id="edit-coach-slug"
-                  autoFocus
-                  value={editSlugValue}
-                  onChange={(e) =>
-                    setEditSlugValue(sanitizeLoginSlugInput(e.target.value))
-                  }
-                  placeholder="ej. hoja-fit"
-                  maxLength={32}
-                  className="w-full bg-transparent px-3 py-2 text-sm font-mono focus:outline-none"
-                />
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>Plan de alumnos</label>
+                  <select
+                    value={editPlanTier}
+                    onChange={(e) => {
+                      const nextTier = e.target.value as CoachPlanTier;
+                      setEditPlanTier(nextTier);
+                      const defMax = COACH_PLAN_LIMITS[nextTier];
+                      setEditMaxClients(defMax ? String(defMax) : "");
+                    }}
+                    className={FIELD_INPUT_CLASS}
+                  >
+                    {(Object.keys(PLAN_LABELS) as CoachPlanTier[]).map((t) => (
+                      <option key={t} value={t}>
+                        {PLAN_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>
+                    Cupo máx. activos
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10000"
+                    disabled={editPlanTier === "ilimitado"}
+                    value={editPlanTier === "ilimitado" ? "" : editMaxClients}
+                    onChange={(e) => setEditMaxClients(e.target.value)}
+                    placeholder={
+                      editPlanTier === "ilimitado" ? "Sin límite" : "10"
+                    }
+                    className={`${FIELD_INPUT_CLASS} tabular-metrics`}
+                  />
+                </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Solo minúsculas, números y guiones (mín. 3 caracteres). Se valida automáticamente que no choque con otro entrenador. Si lo dejás vacío se genera uno corto automático.
-              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>Período</label>
+                  <select
+                    value={editPeriod}
+                    onChange={(e) =>
+                      setEditPeriod(e.target.value as CoachSubscriptionPeriod)
+                    }
+                    className={FIELD_INPUT_CLASS}
+                  >
+                    <option value="mensual">Mensual</option>
+                    <option value="semestral">Semestral</option>
+                    <option value="anual">Anual</option>
+                  </select>
+                </div>
+                <div>
+                  <label className={FIELD_LABEL_CLASS}>
+                    Próximo vencimiento
+                  </label>
+                  <input
+                    type="date"
+                    value={editNextDueDate}
+                    onChange={(e) => setEditNextDueDate(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-coach-slug" className={FIELD_LABEL_CLASS}>
+                  Enlace corto único
+                </label>
+                <div className="flex items-center rounded-xl border border-input bg-secondary/40 overflow-hidden focus-within:ring-2 focus-within:ring-ring">
+                  <span className="px-3 text-xs font-mono text-muted-foreground border-r border-border select-none">
+                    /login/
+                  </span>
+                  <input
+                    id="edit-coach-slug"
+                    value={editSlugValue}
+                    onChange={(e) =>
+                      setEditSlugValue(sanitizeLoginSlugInput(e.target.value))
+                    }
+                    placeholder="ej. hoja-fit"
+                    maxLength={32}
+                    className="w-full bg-transparent px-3 py-2 text-sm font-mono focus:outline-none"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Solo minúsculas, números y guiones (mín. 3 caracteres).
+                </p>
+              </div>
+
               {editSlugError && (
                 <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-0.5">
                   {editSlugError}
@@ -803,12 +1302,414 @@ export default function MasterCoachesPage() {
                 disabled={savingSlug}
                 className="rounded-full h-10 px-6 text-xs font-bold uppercase tracking-wider"
               >
-                {savingSlug ? "Guardando..." : "Guardar enlace"}
+                {savingSlug ? "Guardando..." : "Guardar cambios"}
               </Button>
             </div>
           </form>
         </div>
       )}
+
+      {passwordModalCoach && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!resettingPassword) setPasswordModalCoach(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-extrabold uppercase tracking-tight">
+                  Acceso de entrenador
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {passwordModalCoach.firstName} {passwordModalCoach.lastName}{" "}
+                  · {passwordModalCoach.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar"
+                onClick={() => setPasswordModalCoach(null)}
+                disabled={resettingPassword !== null}
+                className="rounded-full p-1.5 text-muted-foreground hover:text-foreground hover:bg-secondary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {!resetResult ? (
+              <div className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="coach-custom-temp-password"
+                    className={FIELD_LABEL_CLASS}
+                  >
+                    Nueva clave temporal (opcional)
+                  </label>
+                  <input
+                    id="coach-custom-temp-password"
+                    type="text"
+                    value={customTempPassword}
+                    onChange={(e) => setCustomTempPassword(e.target.value)}
+                    placeholder="Deja vacío para generar una automática"
+                    autoComplete="new-password"
+                    className={`${FIELD_INPUT_CLASS} font-mono`}
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Si asignas una clave temporal, se cierran sus sesiones
+                    activas y al iniciar sesión deberá cambiarla.
+                  </p>
+                </div>
+
+                {resetError && (
+                  <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-0.5">
+                    {resetError}
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    disabled={resettingPassword !== null}
+                    onClick={() => void handleResetCoachPassword("temp_password")}
+                    className="w-full h-10 rounded-full text-xs font-bold uppercase tracking-wider gap-2"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {resettingPassword === "temp_password"
+                      ? "Generando clave..."
+                      : customTempPassword.trim().length > 0
+                        ? "Asignar clave temporal"
+                        : "Generar clave temporal"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={resettingPassword !== null}
+                    onClick={() => void handleResetCoachPassword("reset_link")}
+                    className="w-full h-10 rounded-full text-xs font-semibold gap-2"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    {resettingPassword === "reset_link"
+                      ? "Generando enlace..."
+                      : "Generar enlace de recuperación"}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-brand-accent-border bg-secondary/40 p-3.5 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-brand-accent">
+                    {resetResult.mode === "temp_password"
+                      ? "Nueva clave temporal (única vez)"
+                      : "Enlace de recuperación"}
+                  </div>
+                  <div className="text-xs font-mono break-all select-all text-foreground">
+                    {resetResult.mode === "temp_password"
+                      ? resetResult.temporaryPassword
+                      : resetResult.resetLink}
+                  </div>
+                  {resetResult.mode === "temp_password" && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Guárdala o cópiala ahora: no vuelve a mostrarse. Al
+                      ingresar deberá definir una contraseña nueva.
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void copyCoachCreds("value")}
+                    className="h-10 rounded-full text-xs font-semibold gap-1.5"
+                  >
+                    {copiedCredsKey === "value" ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedCredsKey === "value"
+                      ? "Copiado"
+                      : resetResult.mode === "temp_password"
+                        ? "Copiar clave"
+                        : "Copiar enlace"}
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => void copyCoachCreds("msg")}
+                    className="h-10 rounded-full text-xs font-bold uppercase tracking-wider gap-1.5"
+                  >
+                    {copiedCredsKey === "msg" ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedCredsKey === "msg"
+                      ? "Mensaje copiado"
+                      : "Copiar mensaje"}
+                  </Button>
+                </div>
+
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setPasswordModalCoach(null)}
+                    className="rounded-full text-xs"
+                  >
+                    Listo
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {deactivateModalCoach && (() => {
+        const modalClients = clientsByCoach[deactivateModalCoach.uid] ?? [];
+        const activeModalClientsCount = modalClients.filter(
+          (c) => c.active
+        ).length;
+        const formattedScheduled = deactivateDateTime
+          ? new Date(deactivateDateTime).toLocaleString("es-CL", {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })
+          : "";
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => {
+              if (!submittingDeactivation) setDeactivateModalCoach(null);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-destructive/30 bg-destructive/10 text-destructive">
+                    <AlertTriangle className="h-4.5 w-4.5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold uppercase tracking-tight">
+                      {deactivateStep === "configure"
+                        ? "Desactivar entrenador"
+                        : "Confirmar acción"}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {deactivateModalCoach.firstName}{" "}
+                      {deactivateModalCoach.lastName} ·{" "}
+                      {deactivateModalCoach.email}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cerrar"
+                  disabled={submittingDeactivation}
+                  onClick={() => setDeactivateModalCoach(null)}
+                  className="rounded-full p-1.5 text-muted-foreground hover:text-foreground hover:bg-secondary"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {deactivateStep === "configure" ? (
+                <div className="space-y-4">
+                  <SegmentedControl
+                    value={deactivateMode}
+                    onChange={(val) => {
+                      setDeactivateMode(val);
+                      setDeactivateError(null);
+                    }}
+                    options={[
+                      { value: "now", label: "Desactivar ahora" },
+                      { value: "scheduled", label: "Programar fecha" },
+                    ]}
+                  />
+
+                  {deactivateMode === "scheduled" && (
+                    <div>
+                      <label
+                        htmlFor="coach-deactivate-at"
+                        className={FIELD_LABEL_CLASS}
+                      >
+                        Fecha y hora de desactivación
+                      </label>
+                      <input
+                        id="coach-deactivate-at"
+                        type="datetime-local"
+                        value={deactivateDateTime}
+                        onChange={(e) => setDeactivateDateTime(e.target.value)}
+                        className={FIELD_INPUT_CLASS}
+                      />
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        La cuenta seguirá operativa hasta ese momento y luego se
+                        pausará automáticamente.
+                      </p>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="coach-deactivate-reason"
+                      className={FIELD_LABEL_CLASS}
+                    >
+                      Motivo interno (opcional)
+                    </label>
+                    <input
+                      id="coach-deactivate-reason"
+                      type="text"
+                      maxLength={300}
+                      value={deactivateReason}
+                      onChange={(e) => setDeactivateReason(e.target.value)}
+                      placeholder="Ej: Suscripción finalizada, pausa acordada..."
+                      className={FIELD_INPUT_CLASS}
+                    />
+                  </div>
+
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 space-y-2 text-xs">
+                    <div className="font-bold uppercase tracking-wider text-[11px] text-amber-400">
+                      Consecuencias de esta acción
+                    </div>
+                    <ul className="space-y-1.5 text-muted-foreground list-disc pl-4">
+                      <li>
+                        <strong className="text-foreground">
+                          {deactivateModalCoach.firstName}
+                        </strong>{" "}
+                        perderá el acceso a su panel y se cerrarán sus sesiones
+                        activas.
+                      </li>
+                      <li>
+                        <strong className="text-foreground">
+                          {activeModalClientsCount} alumno(s) activo(s)
+                        </strong>{" "}
+                        también quedarán bloqueados temporalmente por depender
+                        de este entrenador (verán un mensaje distinto indicando
+                        que el servicio del coach está pausado).
+                      </li>
+                      <li>
+                        No se borra ningún dato, plantilla, pizarra ni historial:
+                        todo se restaura al reactivar.
+                      </li>
+                    </ul>
+                  </div>
+
+                  {deactivateError && (
+                    <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-0.5">
+                      {deactivateError}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setDeactivateModalCoach(null)}
+                      className="rounded-full h-10 text-xs"
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={handleContinueDeactivateStep}
+                      className="rounded-full h-10 text-xs font-bold uppercase tracking-wider"
+                    >
+                      Continuar
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3.5 space-y-2 text-xs">
+                    <p className="text-foreground font-semibold">
+                      {deactivateMode === "now"
+                        ? `¿Estás seguro de desactivar inmediatamente a ${deactivateModalCoach.firstName} ${deactivateModalCoach.lastName}?`
+                        : `¿Confirmas programar la desactivación de ${deactivateModalCoach.firstName} ${deactivateModalCoach.lastName} para el ${formattedScheduled}?`}
+                    </p>
+                    <p className="text-muted-foreground">
+                      Impacto directo:{" "}
+                      <strong className="text-foreground">1 entrenador</strong>{" "}
+                      y{" "}
+                      <strong className="text-foreground">
+                        {activeModalClientsCount} alumno(s) activo(s)
+                      </strong>
+                      .
+                    </p>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border border-border bg-secondary/35 p-3 cursor-pointer text-xs">
+                    <input
+                      type="checkbox"
+                      checked={deactivateConfirmedCheck}
+                      onChange={(e) => {
+                        setDeactivateConfirmedCheck(e.target.checked);
+                        setDeactivateError(null);
+                      }}
+                      className="mt-0.5 h-4 w-4 accent-brand-accent shrink-0"
+                    />
+                    <span className="text-muted-foreground leading-relaxed">
+                      Entiendo las consecuencias y confirmo que deseo{" "}
+                      {deactivateMode === "now"
+                        ? "desactivar esta cuenta ahora"
+                        : "programar esta desactivación"}
+                      .
+                    </span>
+                  </label>
+
+                  {deactivateError && (
+                    <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-0.5">
+                      {deactivateError}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={submittingDeactivation}
+                      onClick={() => {
+                        setDeactivateStep("configure");
+                        setDeactivateError(null);
+                      }}
+                      className="rounded-full h-10 text-xs"
+                    >
+                      Volver
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={
+                        submittingDeactivation || !deactivateConfirmedCheck
+                      }
+                      onClick={() => void handleConfirmDeactivation()}
+                      className="rounded-full h-10 text-xs font-bold uppercase tracking-wider gap-1.5"
+                    >
+                      {submittingDeactivation && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {submittingDeactivation
+                        ? "Procesando..."
+                        : deactivateMode === "now"
+                          ? "Sí, desactivar"
+                          : "Confirmar baja"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </AppShell>
   );
 }
