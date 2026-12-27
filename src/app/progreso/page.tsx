@@ -169,11 +169,7 @@ export default function ClientProgressPage() {
     <AppShell allowedRoles={["client"]}>
       <div className="space-y-6">
         <div className="border-b border-border pb-4">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-            Evolución, cargas y medidas
-          </div>
-          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
             PROGRESO
           </h1>
         </div>
@@ -226,51 +222,41 @@ export default function ClientProgressPage() {
           <div className="p-4">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-              Series completadas
+              Volumen promedio
             </div>
             <div className="text-2xl font-black tabular-metrics mt-1.5">
-              {logs.reduce(
-                (acc, l) =>
-                  acc +
-                  (l.entries ?? []).reduce(
-                    (eAcc, en) =>
-                      eAcc + (en.sets ?? []).filter((s) => s.completed).length,
-                    0
-                  ),
-                0
-              )}
+              {(stats.totalWorkouts > 0
+                ? Math.round(stats.totalVolumeKg / stats.totalWorkouts)
+                : 0
+              ).toLocaleString("es-CL")}{" "}
+              kg
             </div>
             <div className="text-[11px] text-muted-foreground mt-0.5 tabular-metrics">
-              {logs
-                .filter(
-                  (l) =>
-                    nowMs - new Date(l.completedAt).getTime() <=
-                    7 * 86400000
-                )
-                .reduce(
-                  (acc, l) =>
-                    acc +
-                    (l.entries ?? []).reduce(
-                      (eAcc, en) =>
-                        eAcc +
-                        (en.sets ?? []).filter((s) => s.completed).length,
-                      0
-                    ),
-                  0
-                )}{" "}
-              en los últimos 7 días
+              por rutina ({stats.totalWorkouts} sesiones)
             </div>
           </div>
         </div>
 
         {loading ? (
-          <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs uppercase tracking-widest text-muted-foreground">
-            Calculando progreso...
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
+            <div className="lg:col-span-7 rounded-2xl border border-border bg-card p-5 space-y-4">
+              <div className="space-y-2">
+                <div className="h-3 w-40 rounded bg-secondary/70" />
+                <div className="h-7 w-52 rounded bg-secondary" />
+              </div>
+              <div className="h-52 w-full rounded-xl bg-secondary/60" />
+            </div>
+            <div className="lg:col-span-5 rounded-2xl border border-border bg-card p-5 space-y-3">
+              <div className="h-3.5 w-32 rounded bg-secondary/70" />
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="h-10 w-full rounded-lg bg-secondary/60" />
+              ))}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Exercise Progression & PRs */}
-            <div className="lg:col-span-7 rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div className="lg:col-span-7 min-w-0 rounded-2xl border border-border bg-card p-5 space-y-4 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
@@ -285,7 +271,7 @@ export default function ClientProgressPage() {
                   <select
                     value={activeExercisePr?.name ?? ""}
                     onChange={(e) => setSelectedExerciseName(e.target.value)}
-                    className="rounded-xl border border-input bg-secondary px-3 py-1.5 text-xs"
+                    className="w-full sm:w-auto sm:max-w-[260px] min-w-0 max-w-full truncate rounded-xl border border-input bg-secondary px-3 py-2 text-xs"
                   >
                     {stats.prList.map((pr) => (
                       <option key={pr.name} value={pr.name}>

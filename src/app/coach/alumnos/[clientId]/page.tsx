@@ -1914,19 +1914,19 @@ function CoachClientPlannerContent() {
               <div className="p-4">
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-                  Series completadas
+                  Volumen promedio
                 </div>
                 <div className="text-2xl font-black tabular-metrics mt-1.5">
-                  {workoutLogs.reduce(
-                    (acc, l) =>
-                      acc +
-                      (l.entries ?? []).reduce(
-                        (ea, en) =>
-                          ea + (en.sets ?? []).filter((s) => s.completed).length,
-                        0
-                      ),
-                    0
-                  )}
+                  {(progressStats.totalWorkouts > 0
+                    ? Math.round(
+                        progressStats.totalVolumeKg / progressStats.totalWorkouts
+                      )
+                    : 0
+                  ).toLocaleString("es-CL")}{" "}
+                  kg
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 tabular-metrics">
+                  por rutina ({progressStats.totalWorkouts} sesiones)
                 </div>
               </div>
             </div>

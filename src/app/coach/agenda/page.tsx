@@ -35,6 +35,7 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from "@/components/ui/FormDrawer";
+import { AgendaSkeleton } from "@/components/ui/Skeletons";
 import { useToast } from "@/components/ui/ToastProvider";
 import {
   addDaysIso,
@@ -180,7 +181,7 @@ export default function CoachAgendaPage() {
     async function load() {
       try {
         const db = getFirebaseDb();
-        const [clientsSnap, sessSnap, tplSnap] = await Promise.all([
+        const [clientsSnap, sessSnap, tplSnap, todoRes] = await Promise.all([
           getDocs(
             query(
               collection(db, "users"),
@@ -198,6 +199,13 @@ export default function CoachAgendaPage() {
               collection(db, "templates"),
               where("coachId", "==", profile!.uid)
             )
+          ),
+          getIdToken().then((token) =>
+            token
+              ? fetch("/api/coach/todos", {
+                  headers: { Authorization: `Bearer ${token}` },
+                })
+              : null
           ),
         ]);
         if (!cancelled) {
@@ -224,17 +232,11 @@ export default function CoachAgendaPage() {
           setAssignTemplateId((prev) => prev || tpls[0]?.id || "");
         }
 
-        const token = await getIdToken();
-        if (token && !cancelled) {
-          const todoRes = await fetch("/api/coach/todos", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (todoRes.ok && !cancelled) {
-            const todoData = (await todoRes.json()) as {
-              items?: CoachTodoItem[];
-            };
-            setTodos(todoData.items ?? []);
-          }
+        if (todoRes && todoRes.ok && !cancelled) {
+          const todoData = (await todoRes.json()) as {
+            items?: CoachTodoItem[];
+          };
+          setTodos(todoData.items ?? []);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -670,9 +672,12 @@ export default function CoachAgendaPage() {
           </div>
         </div>
 
+        {loading ? (
+          <AgendaSkeleton />
+        ) : (
+          <>
         {/* Missing Planning Strip */}
-        {!loading &&
-          (missingThisWeek.length > 0 || missingNextWeek.length > 0) && (
+        {(missingThisWeek.length > 0 || missingNextWeek.length > 0) && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {missingThisWeek.length > 0 && (
                 <div className="rounded-2xl border border-border bg-card p-3.5 space-y-2.5">
@@ -1505,6 +1510,8 @@ export default function CoachAgendaPage() {
           )}
           </div>
         </div>
+          </>
+        )}
       </div>
     </AppShell>
   );
