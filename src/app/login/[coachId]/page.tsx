@@ -2,21 +2,25 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { signInWithEmailAndPassword } from "firebase/auth";
+import { LogOut } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useTheme } from "@/components/theme/ThemeProvider";
+import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
 import { getFirebaseAuth } from "@/lib/firebase/client";
+import { computeBrandPalette } from "@/lib/theme/color-engine";
 import { loginSchema, type LoginInput } from "@/lib/validations/users";
 
 interface PublicCoachBranding {
   coachId: string;
   brandName: string;
   logoUrl: string | null;
+  fallbackInitials?: string | null;
   accentHex: string;
   bio: string;
 }
@@ -25,8 +29,8 @@ function CoachBrandedLoginContent() {
   const params = useParams<{ coachId: string }>();
   const coachId = params.coachId;
   const router = useRouter();
-  const { profile, loading, isAccountActive } = useAuth();
-  const { setBrandIdentity } = useTheme();
+  const { profile, loading, isAccountActive, signOut } = useAuth();
+  const { mode, setBrandIdentity } = useTheme();
 
   const [brandStatus, setBrandStatus] = useState<"loading" | "ready" | "invalid">(
     "loading"
@@ -35,6 +39,7 @@ function CoachBrandedLoginContent() {
     null
   );
   const [serverError, setServerError] = useState<string | null>(null);
+  const [didSignInHere, setDidSignInHere] = useState(false);
 
   const {
     register,
@@ -52,9 +57,11 @@ function CoachBrandedLoginContent() {
         if (!cancelled) setBrandStatus("invalid");
         return;
       }
+      setBrandStatus("loading");
       try {
         const res = await fetch(
-          `/api/public/coach-branding/${encodeURIComponent(coachId)}`
+          `/api/public/coach-branding/${encodeURIComponent(coachId)}`,
+          { cache: "no-store" }
         );
         if (cancelled) return;
         if (!res.ok) {
@@ -65,11 +72,6 @@ function CoachBrandedLoginContent() {
         const data = (await res.json()) as PublicCoachBranding;
         if (!cancelled) {
           setCoachBrand(data);
-          setBrandIdentity({
-            brandName: data.brandName,
-            logoUrl: data.logoUrl,
-            accentHex: data.accentHex,
-          });
           setBrandStatus("ready");
         }
       } catch {
@@ -83,10 +85,26 @@ function CoachBrandedLoginContent() {
     return () => {
       cancelled = true;
     };
-  }, [coachId, setBrandIdentity]);
+  }, [coachId]);
 
+  // Apply branding globally only when NOT signed in (so previewing as Master/Coach doesn't overwrite their own saved theme)
+  useEffect(() => {
+    if (!coachBrand || loading || profile) return;
+    setBrandIdentity({
+      brandName: coachBrand.brandName,
+      logoUrl: coachBrand.logoUrl,
+      accentHex: coachBrand.accentHex,
+    });
+  }, [coachBrand, loading, profile, setBrandIdentity]);
+
+  // Redirect already-signed-in clients or anyone who just signed in on this form.
+  // Masters/Coaches already signed in can preview the branded trainer portal directly!
   useEffect(() => {
     if (loading || !profile) return;
+    const isStaffPreview =
+      !didSignInHere && (profile.role === "master" || profile.role === "coach");
+    if (isStaffPreview) return;
+
     if (!isAccountActive) {
       router.replace("/cuenta-inactiva");
       return;
@@ -96,14 +114,35 @@ function CoachBrandedLoginContent() {
       return;
     }
     router.replace(profile.role === "client" ? "/hoy" : "/coach");
-  }, [loading, profile, isAccountActive, router]);
+  }, [loading, profile, isAccountActive, didSignInHere, router]);
+
+  const scopedBrandStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!coachBrand) return undefined;
+    const pal = computeBrandPalette(coachBrand.accentHex, mode);
+    return {
+      "--brand-accent": pal.accent,
+      "--brand-accent-fg": pal.accentForeground,
+      "--brand-accent-soft": pal.accentSoft,
+      "--brand-accent-border": pal.accentBorder,
+      "--brand-complementary": pal.complementary,
+      "--brand-complementary-soft": pal.complementarySoft,
+      "--primary": pal.accent,
+      "--primary-foreground": pal.accentForeground,
+      "--ring": pal.accent,
+    } as CSSProperties;
+  }, [coachBrand, mode]);
 
   async function onSubmit(data: LoginInput) {
     setServerError(null);
     try {
       const auth = getFirebaseAuth();
+      if (profile) {
+        await signOut();
+      }
+      setDidSignInHere(true);
       await signInWithEmailAndPassword(auth, data.email, data.password);
     } catch (err: unknown) {
+      setDidSignInHere(false);
       const code =
         typeof err === "object" && err !== null && "code" in err
           ? String((err as { code?: string }).code)
@@ -128,6 +167,12 @@ function CoachBrandedLoginContent() {
       }
     }
   }
+
+  const isStaffPreview =
+    !loading &&
+    Boolean(profile) &&
+    !didSignInHere &&
+    (profile?.role === "master" || profile?.role === "coach");
 
   if (brandStatus === "loading") {
     return (
@@ -169,10 +214,10 @@ function CoachBrandedLoginContent() {
           </div>
           <div className="pt-2 border-t border-border">
             <Link
-              href="/login"
+              href={isStaffPreview ? "/coach" : "/login"}
               className="inline-flex w-full h-11 items-center justify-center rounded-full border border-border bg-secondary/60 text-xs font-bold uppercase tracking-wider hover:bg-secondary transition-colors"
             >
-              Ir al acceso general
+              {isStaffPreview ? "Volver a mi panel" : "Ir al acceso general"}
             </Link>
           </div>
         </div>
@@ -181,7 +226,37 @@ function CoachBrandedLoginContent() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-4 bg-background">
+    <main
+      style={scopedBrandStyle}
+      className="min-h-screen flex flex-col items-center justify-center p-4 bg-background gap-4"
+    >
+      {isStaffPreview && profile && (
+        <div className="w-full max-w-sm rounded-2xl border border-brand-accent-border bg-card px-4 py-3 flex flex-col gap-2.5 shadow-sm">
+          <div className="text-xs text-muted-foreground leading-snug">
+            <span className="font-bold text-brand-accent uppercase tracking-wider">
+              Vista previa del portal
+            </span>{" "}
+            · Sesión activa como{" "}
+            <strong className="text-foreground">
+              {profile.firstName} {profile.lastName}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <BackButton label="Volver al panel" href="/coach" />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void signOut()}
+              className="rounded-full h-9 px-3.5 text-xs gap-1.5"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Cerrar sesión
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 sm:p-8 space-y-6">
         <div className="space-y-4">
           {coachBrand.logoUrl ? (
@@ -205,7 +280,11 @@ function CoachBrandedLoginContent() {
             </div>
           ) : (
             <div className="space-y-2">
-              <BrandLogo brandName={coachBrand.brandName} size={32} />
+              <BrandLogo
+                brandName={coachBrand.brandName}
+                fallbackInitials={coachBrand.fallbackInitials}
+                size={32}
+              />
               {coachBrand.bio && (
                 <p className="text-xs text-muted-foreground line-clamp-2">
                   {coachBrand.bio}
@@ -214,12 +293,8 @@ function CoachBrandedLoginContent() {
             </div>
           )}
 
-          <div className="pt-1 border-t border-border">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground mt-3">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Portal de alumnos
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+          <div className="pt-3 border-t border-border">
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
               INICIAR SESIÓN
             </h1>
           </div>

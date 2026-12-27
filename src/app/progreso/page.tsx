@@ -364,11 +364,7 @@ export default function ClientProgressPage() {
         {profile && (
           <div className="pt-2 space-y-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-                Evaluaciones con tu entrenador
-              </div>
-              <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+              <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
                 EVALUACIONES FÍSICAS Y ROM
               </h2>
             </div>

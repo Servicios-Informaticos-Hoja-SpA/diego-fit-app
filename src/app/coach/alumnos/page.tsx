@@ -465,11 +465,7 @@ export default function CoachClientsPage() {
             <div className="w-full max-w-md rounded-2xl border border-brand-accent-border bg-card p-5 sm:p-6 space-y-4 shadow-2xl">
               <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
                 <div>
-                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-                    Visible una sola vez
-                  </div>
-                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
                     {createdCreds.isNewClient
                       ? "ALUMNO CREADO"
                       : "NUEVA CLAVE GENERADA"}

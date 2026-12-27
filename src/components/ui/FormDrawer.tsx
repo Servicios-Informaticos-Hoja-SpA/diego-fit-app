@@ -60,13 +60,7 @@ export function FormDrawer({
           style={{ paddingTop: "calc(env(safe-area-inset-top) + 1.15rem)" }}
         >
           <div className="min-w-0">
-            {eyebrow && (
-              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                <span className="h-1.5 w-1.5 rounded-full bg-brand-accent shrink-0" />
-                <span>{eyebrow}</span>
-              </div>
-            )}
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight mt-0.5 leading-none">
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
               {title}
             </h2>
             {subtitle && (

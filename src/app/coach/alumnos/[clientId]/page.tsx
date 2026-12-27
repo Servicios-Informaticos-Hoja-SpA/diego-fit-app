@@ -2314,7 +2314,6 @@ function CoachClientPlannerContent() {
               <div className="flex items-start justify-between gap-3 border-b border-border p-4 sm:p-6 shrink-0">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs uppercase tracking-widest text-muted-foreground">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent shrink-0" />
                     <span>{previewSession.date}</span>
                     {previewSession.estimatedMinutes && (
                       <span>· {previewSession.estimatedMinutes} min</span>
@@ -2496,11 +2495,7 @@ function CoachClientPlannerContent() {
             >
               <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-                    Planificar día · {assignModalDate}
-                  </div>
-                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
                     ASIGNAR ENTRENAMIENTO
                   </h2>
                   <p className="text-xs text-muted-foreground mt-0.5">
@@ -2661,11 +2656,7 @@ function CoachClientPlannerContent() {
             >
               <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
                 <div>
-                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-                    Plantillas semanales
-                  </div>
-                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-0.5">
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
                     GUARDAR SEMANA
                   </h2>
                 </div>

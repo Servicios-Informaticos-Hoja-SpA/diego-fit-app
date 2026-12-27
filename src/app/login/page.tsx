@@ -76,11 +76,7 @@ export default function LoginPage() {
         <div className="space-y-4">
           <BrandLogo size={30} />
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Acceso privado
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
               INICIAR SESIÓN
             </h1>
           </div>

@@ -3,7 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
-import { ChevronDown, ChevronUp, ExternalLink, Users } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  Pencil,
+  Users,
+  X,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -15,6 +23,11 @@ import {
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
 import { ListCardSkeleton } from "@/components/ui/Skeletons";
+import { useToast } from "@/components/ui/ToastProvider";
+import {
+  buildBaseSlugCandidate,
+  sanitizeLoginSlugInput,
+} from "@/lib/branding/slug";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
 import type {
@@ -25,6 +38,7 @@ import type {
 
 export default function MasterCoachesPage() {
   const { profile, getIdToken } = useAuth();
+  const toast = useToast();
   const [data, setData] = useState<PaginatedUsersResponse | null>(null);
   const [clientsByCoach, setClientsByCoach] = useState<
     Record<string, UserDoc[]>
@@ -43,9 +57,16 @@ export default function MasterCoachesPage() {
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [brandName, setBrandName] = useState("");
+  const [loginSlug, setLoginSlug] = useState("");
   const [accentHex, setAccentHex] = useState(DEFAULT_ACCENT_HEX);
   const [period, setPeriod] = useState<CoachSubscriptionPeriod>("mensual");
   const [nextDueDate, setNextDueDate] = useState("");
+
+  // Edit custom portal link modal state
+  const [editingSlugCoach, setEditingSlugCoach] = useState<UserDoc | null>(null);
+  const [editSlugValue, setEditSlugValue] = useState("");
+  const [savingSlug, setSavingSlug] = useState(false);
+  const [editSlugError, setEditSlugError] = useState<string | null>(null);
 
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -159,6 +180,7 @@ export default function MasterCoachesPage() {
           credentialMode: "temp_password",
           branding: {
             brandName: brandName.trim() || `${firstName} ${lastName}`.trim(),
+            loginSlug: loginSlug.trim().replace(/-+$/, "") || null,
             accentHex,
           },
           ...(nextDueDate
@@ -177,15 +199,20 @@ export default function MasterCoachesPage() {
         return;
       }
 
+      const assignedSlug = payload.user?.branding?.loginSlug;
       setCredsNotice(
-        `Entrenador ${payload.user.email} creado · Clave temporal (única vez): ${payload.credentials.temporaryPassword}`
+        `Entrenador ${payload.user.email} creado${
+          assignedSlug ? ` · Portal: /login/${assignedSlug}` : ""
+        } · Clave temporal (única vez): ${payload.credentials.temporaryPassword}`
       );
       setFirstName("");
       setLastName("");
       setEmail("");
       setBrandName("");
+      setLoginSlug("");
       setNextDueDate("");
       setShowCreate(false);
+      toast.success("Entrenador creado con enlace personalizado.");
       triggerReload();
     } finally {
       setCreating(false);
@@ -204,7 +231,83 @@ export default function MasterCoachesPage() {
       body: JSON.stringify({ active: !coach.active }),
     });
     if (res.ok) {
+      toast.success(
+        coach.active
+          ? `${coach.firstName} desactivado.`
+          : `${coach.firstName} reactivado.`
+      );
       triggerReload();
+    } else {
+      toast.error("No se pudo actualizar el estado del entrenador.");
+    }
+  }
+
+  async function handleCopyPortalLink(loginPath: string) {
+    if (typeof window === "undefined") return;
+    const fullUrl = `${window.location.origin}${loginPath}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      toast.success("Enlace del portal copiado.", fullUrl);
+    } catch {
+      toast.error("No se pudo copiar el enlace.");
+    }
+  }
+
+  function openEditSlugModal(coach: UserDoc) {
+    setEditingSlugCoach(coach);
+    setEditSlugValue(
+      coach.branding?.loginSlug ||
+        buildBaseSlugCandidate(
+          coach.branding?.brandName,
+          coach.firstName,
+          coach.lastName
+        )
+    );
+    setEditSlugError(null);
+  }
+
+  async function handleSaveCoachSlug(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingSlugCoach) return;
+    setSavingSlug(true);
+    setEditSlugError(null);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        setEditSlugError("Sesión expirada. Volvé a iniciar sesión.");
+        return;
+      }
+      const res = await fetch(`/api/admin/users/${editingSlugCoach.uid}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          branding: {
+            loginSlug: editSlugValue.trim().replace(/-+$/, "") || null,
+          },
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        setEditSlugError(
+          payload.error || "No se pudo actualizar el enlace personalizado."
+        );
+        return;
+      }
+      const nextSlug = payload.user?.branding?.loginSlug;
+      setEditingSlugCoach(null);
+      toast.success(
+        nextSlug
+          ? `Enlace actualizado a /login/${nextSlug}.`
+          : "Enlace del portal actualizado."
+      );
+      triggerReload();
+    } catch {
+      setEditSlugError("Error de conexión al guardar el enlace.");
+    } finally {
+      setSavingSlug(false);
     }
   }
 
@@ -212,14 +315,9 @@ export default function MasterCoachesPage() {
     <AppShell allowedRoles={["master"]}>
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              Subarriendo · Acceso exclusivo Master
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              ENTRENADORES
-            </h1>
-          </div>
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+            ENTRENADORES
+          </h1>
           <Button
             onClick={() => setShowCreate((v) => !v)}
             className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
@@ -328,6 +426,33 @@ export default function MasterCoachesPage() {
                   onChange={(e) => setBrandName(e.target.value)}
                   className={FIELD_INPUT_CLASS}
                 />
+              </div>
+
+              <div>
+                <label className={FIELD_LABEL_CLASS}>
+                  Enlace personalizado del portal (opcional)
+                </label>
+                <div className="flex items-center rounded-xl border border-input bg-secondary/40 overflow-hidden focus-within:ring-2 focus-within:ring-ring">
+                  <span className="px-3 text-xs font-mono text-muted-foreground border-r border-border select-none">
+                    /login/
+                  </span>
+                  <input
+                    value={loginSlug}
+                    onChange={(e) =>
+                      setLoginSlug(sanitizeLoginSlugInput(e.target.value))
+                    }
+                    placeholder={buildBaseSlugCandidate(
+                      brandName,
+                      firstName,
+                      lastName
+                    )}
+                    maxLength={32}
+                    className="w-full bg-transparent px-3 py-2 text-sm font-mono focus:outline-none"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Si lo dejás vacío, se genera automáticamente un enlace corto único sin choques.
+                </p>
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-border bg-secondary/35 px-4 py-3">
@@ -449,14 +574,39 @@ export default function MasterCoachesPage() {
                           </div>
                           <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span>{coach.email}</span>
-                            <Link
+                            <a
                               href={loginPath}
                               target="_blank"
-                              className="inline-flex items-center gap-1 font-mono text-foreground/80 hover:text-brand-accent"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-mono text-foreground/80 hover:text-brand-accent underline-offset-2 hover:underline"
                             >
                               {loginPath}
                               <ExternalLink className="h-3 w-3" />
-                            </Link>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyPortalLink(loginPath)}
+                              title="Copiar enlace completo del portal"
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                            >
+                              <Copy className="h-2.5 w-2.5" />
+                              Copiar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditSlugModal(coach)}
+                              title="Personalizar enlace corto del portal"
+                              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                                !coach.branding?.loginSlug
+                                  ? "border-brand-accent-border bg-brand-accent-soft text-brand-accent hover:bg-brand-accent hover:text-brand-accent-fg"
+                                  : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground hover:bg-secondary"
+                              }`}
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                              {coach.branding?.loginSlug
+                                ? "Editar enlace"
+                                : "Personalizar enlace"}
+                            </button>
                             {coach.subscription?.nextDueDate && (
                               <span>
                                 · Vencimiento ({coach.subscription.period}):{" "}
@@ -569,6 +719,96 @@ export default function MasterCoachesPage() {
           )}
         </div>
       </div>
+
+      {/* Customize Coach Portal Link Modal */}
+      {editingSlugCoach && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top) + 1rem)",
+            paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+          }}
+          onClick={() => !savingSlug && setEditingSlugCoach(null)}
+        >
+          <form
+            onSubmit={handleSaveCoachSlug}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
+                  ENLACE DE ACCESO
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {editingSlugCoach.firstName} {editingSlugCoach.lastName}
+                  {editingSlugCoach.branding?.brandName
+                    ? ` · ${editingSlugCoach.branding.brandName}`
+                    : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingSlug}
+                onClick={() => setEditingSlugCoach(null)}
+                aria-label="Cerrar"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="edit-coach-slug" className={FIELD_LABEL_CLASS}>
+                Enlace corto único
+              </label>
+              <div className="flex items-center rounded-xl border border-input bg-secondary/40 overflow-hidden focus-within:ring-2 focus-within:ring-ring">
+                <span className="px-3 text-xs font-mono text-muted-foreground border-r border-border select-none">
+                  /login/
+                </span>
+                <input
+                  id="edit-coach-slug"
+                  autoFocus
+                  value={editSlugValue}
+                  onChange={(e) =>
+                    setEditSlugValue(sanitizeLoginSlugInput(e.target.value))
+                  }
+                  placeholder="ej. hoja-fit"
+                  maxLength={32}
+                  className="w-full bg-transparent px-3 py-2 text-sm font-mono focus:outline-none"
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Solo minúsculas, números y guiones (mín. 3 caracteres). Se valida automáticamente que no choque con otro entrenador. Si lo dejás vacío se genera uno corto automático.
+              </p>
+              {editSlugError && (
+                <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-0.5">
+                  {editSlugError}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={savingSlug}
+                onClick={() => setEditingSlugCoach(null)}
+                className="rounded-full h-10 px-5 text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingSlug}
+                className="rounded-full h-10 px-6 text-xs font-bold uppercase tracking-wider"
+              >
+                {savingSlug ? "Guardando..." : "Guardar enlace"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
     </AppShell>
   );
 }

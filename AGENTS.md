@@ -15,3 +15,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Reglas de diseño UI (Diego Fit)
+
+- **Sin eyebrows con punto verde sobre títulos**: No agregar etiquetas descriptivas con un punto verde/accent (`• SUBTÍTULO`) encima de los títulos principales de páginas, modales, drawers o secciones. Dejar únicamente el título limpio.
+- **Sin modales o paneles laterales innecesarios en flujos de planificación**: Integrar la edición y planificación en línea dentro de la vista principal siempre que sea posible.

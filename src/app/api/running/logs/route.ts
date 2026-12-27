@@ -48,13 +48,56 @@ export async function GET(request: Request) {
   try {
     const auth = await verifyServerAuth(request);
     const { searchParams } = new URL(request.url);
+    const scope = searchParams.get("scope");
+
+    const db = getAdminDb();
+
+    if (
+      scope === "coach" &&
+      (auth.role === "coach" || auth.role === "master")
+    ) {
+      const clientsSnap = await db
+        .collection("users")
+        .where("coachId", "==", auth.uid)
+        .get();
+      const clientIds = clientsSnap.docs
+        .filter((d) => (d.data() as UserDoc).role === "client")
+        .map((d) => d.id);
+
+      const snaps = await Promise.all(
+        clientIds.map((cid) =>
+          db
+            .collection("users")
+            .doc(cid)
+            .collection("runningLogs")
+            .get()
+            .then((s) =>
+              s.docs.map((d) => ({
+                ...(d.data() as RunningLogDoc),
+                id: d.id,
+                clientId: cid,
+              }))
+            )
+        )
+      );
+
+      const items = snaps
+        .flat()
+        .sort((a, b) =>
+          b.date !== a.date
+            ? b.date.localeCompare(a.date)
+            : (b.createdAt || "").localeCompare(a.createdAt || "")
+        );
+
+      return NextResponse.json({ items });
+    }
+
     const targetId = await resolveTargetClient(
       searchParams.get("clientId"),
       auth.uid,
       auth.role
     );
 
-    const db = getAdminDb();
     const snap = await db
       .collection("users")
       .doc(targetId)

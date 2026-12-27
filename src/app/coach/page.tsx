@@ -19,9 +19,17 @@ import { getFirebaseDb } from "@/lib/firebase/client";
 import { getYouTubeThumbnailUrl } from "@/lib/media/youtube";
 import { MUSCLE_LABELS, type ExerciseDoc } from "@/types/exercise";
 import type { ScheduledSessionDoc } from "@/types/routine";
+import type { RunningLogDoc } from "@/types/running";
 import type { TacticalBoardDoc } from "@/types/tactical";
 import type { PaginatedUsersResponse, UserDoc } from "@/types/user";
 import type { WorkoutLogDoc } from "@/types/workout";
+
+function formatPace(secPerKm: number) {
+  if (!Number.isFinite(secPerKm) || secPerKm <= 0) return "—";
+  const m = Math.floor(secPerKm / 60);
+  const s = Math.round(secPerKm % 60);
+  return `${m}:${String(s).padStart(2, "0")} /km`;
+}
 
 interface CoachTodo {
   id: string;
@@ -39,6 +47,15 @@ export default function CoachDashboardPage() {
     Record<string, string>
   >({});
   const [recentFeedback, setRecentFeedback] = useState<WorkoutLogDoc[]>([]);
+  const [recentRuns, setRecentRuns] = useState<
+    Array<RunningLogDoc & { clientId?: string }>
+  >([]);
+  const [runningStats, setRunningStats] = useState({
+    weekKm: 0,
+    weekRuns: 0,
+    weekScheduledRuns: 0,
+    avgPaceSecPerKm: 0,
+  });
   const [recentBoards, setRecentBoards] = useState<TacticalBoardDoc[]>([]);
   const [recentExercises, setRecentExercises] = useState<ExerciseDoc[]>([]);
   const [todos, setTodos] = useState<CoachTodo[]>([]);
@@ -69,18 +86,22 @@ export default function CoachDashboardPage() {
         const token = await getIdToken();
         if (!token || cancelled) return;
 
-        // 1. Clients + Todos + Recent Exercises in parallel via authenticated APIs
-        const [clientsRes, todosRes, exercisesRes] = await Promise.all([
-          fetch("/api/admin/users?role=client&limit=50", {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch("/api/coach/todos", {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch("/api/exercises/search?limit=48", {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
+        // 1. Clients + Todos + Recent Exercises + Running Logs in parallel via authenticated APIs
+        const [clientsRes, todosRes, exercisesRes, runningRes] =
+          await Promise.all([
+            fetch("/api/admin/users?role=client&limit=50", {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+            fetch("/api/coach/todos", {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+            fetch("/api/exercises/search?limit=48", {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+            fetch("/api/running/logs?scope=coach", {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+          ]);
 
         let ownClients: UserDoc[] = [];
         if (clientsRes.ok && !cancelled) {
@@ -116,6 +137,30 @@ export default function CoachDashboardPage() {
             })
             .slice(0, 3);
           setRecentExercises(loadedRecentExercises);
+        }
+
+        if (runningRes.ok && !cancelled) {
+          const rData = (await runningRes.json()) as {
+            items?: Array<RunningLogDoc & { clientId?: string }>;
+          };
+          const allRuns = rData.items ?? [];
+          const weekStart = getWeekStartMonday(getSantiagoTodayIso());
+          const weekRuns = allRuns.filter((r) => r.date >= weekStart);
+          const totalKm = weekRuns.reduce(
+            (acc, r) => acc + (r.distanceKm || 0),
+            0
+          );
+          const totalSec = weekRuns.reduce(
+            (acc, r) => acc + (r.movingTimeSec || 0),
+            0
+          );
+          setRunningStats((prev) => ({
+            ...prev,
+            weekKm: Math.round(totalKm * 10) / 10,
+            weekRuns: weekRuns.length,
+            avgPaceSecPerKm: totalKm > 0 ? Math.round(totalSec / totalKm) : 0,
+          }));
+          setRecentRuns(allRuns.slice(0, 4));
         }
 
         // 2. Firestore collections owned by this coach (individually guarded)
@@ -219,6 +264,15 @@ export default function CoachDashboardPage() {
               (c) => c.active && !clientsWithNextWeek.has(c.uid)
             ).length;
             setStats((prev) => ({ ...prev, missingNextWeek: missing }));
+            const thisWeekStart = getWeekStartMonday(todayIso);
+            const scheduledRuns = allCoachSessions.filter(
+              (s) =>
+                s.type === "running" && s.weekStartDate === thisWeekStart
+            ).length;
+            setRunningStats((prev) => ({
+              ...prev,
+              weekScheduledRuns: scheduledRuns,
+            }));
           }
 
           if (logsResult.status === "fulfilled") {
@@ -889,6 +943,72 @@ export default function CoachDashboardPage() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Running Summary Card */}
+        <div className="rounded-2xl border border-border bg-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-border flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+              Running de la semana
+            </span>
+            <div className="flex flex-wrap items-center gap-4 text-xs tabular-metrics">
+              <span>
+                <strong className="text-foreground">
+                  {runningStats.weekKm.toFixed(1)} km
+                </strong>{" "}
+                <span className="text-muted-foreground">acumulados</span>
+              </span>
+              <span>
+                <strong className="text-foreground">
+                  {runningStats.weekRuns}
+                </strong>
+                <span className="text-muted-foreground">
+                  /{runningStats.weekScheduledRuns} corridas
+                </span>
+              </span>
+              <span>
+                <span className="text-muted-foreground">Ritmo prom.: </span>
+                <strong className="text-brand-accent">
+                  {formatPace(runningStats.avgPaceSecPerKm)}
+                </strong>
+              </span>
+            </div>
+          </div>
+          {recentRuns.length === 0 ? (
+            <div className="p-5 text-xs text-muted-foreground">
+              Todavía no hay corridas registradas por tus alumnos.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-border">
+              {recentRuns.map((run) => {
+                const cId = run.clientId;
+                return (
+                  <Link
+                    key={run.id}
+                    href={`/coach/alumnos/${cId}`}
+                    className="p-4 space-y-1 hover:bg-secondary/30 transition-colors block"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold truncate">
+                        {clientNameById.get(cId) || "Alumno"}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground tabular-metrics shrink-0">
+                        {run.date}
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted-foreground truncate">
+                      {run.title}
+                    </div>
+                    <div className="text-xs font-bold text-brand-accent tabular-metrics">
+                      {run.distanceKm.toFixed(1)} km ·{" "}
+                      {formatPace(run.paceSecPerKm ?? 0)}
+                      {run.avgHr ? ` · ${run.avgHr} bpm` : ""}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
           </>
         )}
