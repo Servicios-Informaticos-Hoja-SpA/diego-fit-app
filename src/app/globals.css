@@ -168,3 +168,16 @@
 .tabular-metrics {
   font-variant-numeric: tabular-nums;
 }
+
+/* Prevent iOS Safari / PWA auto-zoom on input focus & double-tap */
+@media (max-width: 767px), (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+html {
+  touch-action: manipulation;
+}
