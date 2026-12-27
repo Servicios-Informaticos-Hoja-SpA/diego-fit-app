@@ -365,19 +365,17 @@ export default function CoachDashboardPage() {
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              {profile?.role === "master"
-                ? "Panel Master · America/Santiago"
-                : "Panel Entrenador · America/Santiago"}
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              DASHBOARD
-            </h1>
-          </div>
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+            DASHBOARD
+          </h1>
 
           <div className="flex flex-wrap gap-2">
+            <Link
+              href="/coach/agenda"
+              className="inline-flex h-10 items-center justify-center rounded-full border border-border bg-card px-5 text-xs font-semibold uppercase tracking-wider hover:bg-secondary whitespace-nowrap"
+            >
+              Ver Agenda
+            </Link>
             <Link
               href="/coach/alumnos"
               className="inline-flex h-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-5 text-xs font-bold uppercase tracking-wider whitespace-nowrap"

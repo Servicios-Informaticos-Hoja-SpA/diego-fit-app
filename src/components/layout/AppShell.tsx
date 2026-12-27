@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   Shield,
   Sun,
@@ -23,6 +24,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { Button } from "@/components/ui/button";
+import { AppPageSkeleton } from "@/components/ui/Skeletons";
 import { cn } from "@/lib/utils";
 import type { UserRole } from "@/types/user";
 
@@ -40,13 +42,16 @@ interface NavItem {
 const CLIENT_NAV: NavItem[] = [
   { label: "Hoy", href: "/hoy", icon: Dumbbell },
   { label: "Historial", href: "/historial", icon: Calendar },
+  { label: "Mi Coach", href: "/mensajes", icon: MessageSquare },
   { label: "Progreso", href: "/progreso", icon: TrendingUp },
   { label: "Perfil", href: "/perfil", icon: User },
 ];
 
 const COACH_NAV: NavItem[] = [
   { label: "Resumen", href: "/coach", icon: LayoutDashboard },
+  { label: "Agenda", href: "/coach/agenda", icon: Calendar },
   { label: "Alumnos", href: "/coach/alumnos", icon: Users },
+  { label: "Mensajes", href: "/coach/mensajes", icon: MessageSquare },
   { label: "Biblioteca", href: "/coach/biblioteca", icon: Dumbbell },
   { label: "Pizarras", href: "/coach/pizarras", icon: ClipboardList },
   { label: "Plantillas", href: "/coach/plantillas", icon: Layers },
@@ -58,11 +63,42 @@ const MASTER_EXTRA_NAV: NavItem[] = [
 ];
 
 export function AppShell({ children, allowedRoles }: AppShellProps) {
-  const { profile, loading, isAccountActive, signOut } = useAuth();
+  const { profile, loading, isAccountActive, signOut, getIdToken } = useAuth();
   const { mode, toggleMode, brand } = useTheme();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+
+  useEffect(() => {
+    if (!profile || !isAccountActive) return;
+    let cancelled = false;
+
+    async function fetchUnread() {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      try {
+        const token = await getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch("/api/messages", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as { totalUnread?: number };
+          setUnreadMessages(data.totalUnread ?? 0);
+        }
+      } catch {
+        // Non-blocking badge
+      }
+    }
+
+    void fetchUnread();
+    const handleUpdate = () => void fetchUnread();
+    window.addEventListener("df-messages-updated", handleUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("df-messages-updated", handleUpdate);
+    };
+  }, [profile, isAccountActive, getIdToken, pathname]);
 
   useEffect(() => {
     if (loading) return;
@@ -96,15 +132,33 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
     !allowedRoles.includes(profile.role)
   ) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-xs uppercase tracking-widest text-muted-foreground">
-          Cargando sesión...
-        </div>
+      <div className="min-h-screen bg-background flex flex-col lg:flex-row">
+        <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-border bg-card p-5 space-y-6 animate-pulse">
+          <div className="space-y-2.5">
+            <div className="h-7 w-32 rounded bg-secondary" />
+            <div className="h-3 w-24 rounded bg-secondary/70" />
+          </div>
+          <div className="space-y-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="h-9 w-full rounded-lg bg-secondary/60" />
+            ))}
+          </div>
+        </aside>
+        <main className="flex-1 lg:pl-60 p-4 sm:p-6 lg:p-8">
+          <div className="max-w-6xl mx-auto">
+            <AppPageSkeleton />
+          </div>
+        </main>
       </div>
     );
   }
 
   const isClient = profile.role === "client";
+  const logoFallbackInitials =
+    profile.role === "coach"
+      ? `${profile.firstName?.[0] ?? ""}${profile.lastName?.[0] ?? ""}`.toUpperCase() ||
+        null
+      : null;
   const navItems = isClient
     ? CLIENT_NAV
     : profile.role === "master"
@@ -124,6 +178,7 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
           <BrandLogo
             brandName={brand.brandName}
             logoUrl={brand.logoUrl}
+            fallbackInitials={logoFallbackInitials}
             size={26}
           />
           <div className="mt-2 text-xs text-muted-foreground truncate">
@@ -152,7 +207,14 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1">{item.label}</span>
+                {unreadMessages > 0 &&
+                  (item.href === "/coach/mensajes" ||
+                    item.href === "/mensajes") && (
+                    <span className="inline-flex min-w-[20px] h-5 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg px-1.5 text-[10px] font-black tabular-metrics">
+                      {unreadMessages}
+                    </span>
+                  )}
               </Link>
             );
           })}
@@ -192,6 +254,7 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
         <BrandLogo
           brandName={brand.brandName}
           logoUrl={brand.logoUrl}
+          fallbackInitials={logoFallbackInitials}
           size={24}
         />
         <div className="flex items-center gap-1">
@@ -219,8 +282,8 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 lg:pl-60 pb-28 lg:pb-8 min-w-0">
-        <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">{children}</div>
+      <main className="w-full flex-1 lg:pl-60 pb-28 lg:pb-8 min-w-0">
+        <div className="w-full max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">{children}</div>
       </main>
 
       {/* Mobile "Más" Drawer for Coach/Master overflow links */}
