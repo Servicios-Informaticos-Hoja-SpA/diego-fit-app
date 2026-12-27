@@ -31,6 +31,7 @@ import type { UserRole } from "@/types/user";
 interface AppShellProps {
   children: ReactNode;
   allowedRoles: UserRole[];
+  fullWidth?: boolean;
 }
 
 interface NavItem {
@@ -62,7 +63,7 @@ const MASTER_EXTRA_NAV: NavItem[] = [
   { label: "Entrenadores", href: "/master/entrenadores", icon: Shield },
 ];
 
-export function AppShell({ children, allowedRoles }: AppShellProps) {
+export function AppShell({ children, allowedRoles, fullWidth = false }: AppShellProps) {
   const { profile, loading, isAccountActive, signOut, getIdToken } = useAuth();
   const { mode, toggleMode, brand } = useTheme();
   const pathname = usePathname();
@@ -283,7 +284,14 @@ export function AppShell({ children, allowedRoles }: AppShellProps) {
 
       {/* Main Content */}
       <main className="w-full flex-1 lg:pl-60 pb-28 lg:pb-8 min-w-0">
-        <div className="w-full max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">{children}</div>
+        <div
+          className={cn(
+            "w-full mx-auto p-4 sm:p-6 lg:p-8",
+            fullWidth ? "max-w-[1600px]" : "max-w-6xl"
+          )}
+        >
+          {children}
+        </div>
       </main>
 
       {/* Mobile "Más" Drawer for Coach/Master overflow links */}

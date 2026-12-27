@@ -608,7 +608,7 @@ export default function CoachAgendaPage() {
   }
 
   return (
-    <AppShell allowedRoles={["master", "coach"]}>
+    <AppShell allowedRoles={["master", "coach"]} fullWidth>
       <div className="space-y-4">
         {/* Header + View Switch + Filters */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-border pb-3">
@@ -837,10 +837,15 @@ export default function CoachAgendaPage() {
                   ))}
                 </div>
 
-                <div className="grid grid-cols-7 gap-1.5">
+                <div className="grid grid-cols-7 gap-2">
                   {monthCells.map((cell, idx) => {
                     if (!cell.dateIso) {
-                      return <div key={`empty_${idx}`} className="h-14 sm:h-16" />;
+                      return (
+                        <div
+                          key={`empty_${idx}`}
+                          className="h-16 sm:h-20 lg:h-[88px]"
+                        />
+                      );
                     }
                     const list = (sessionsByDate.get(cell.dateIso) ?? []).filter(
                       (s) => s.type !== "rest"
@@ -858,7 +863,7 @@ export default function CoachAgendaPage() {
                         key={cell.dateIso}
                         type="button"
                         onClick={() => selectDayInline(cell.dateIso!)}
-                        className={`h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col justify-between text-left transition-all ${
+                        className={`h-16 sm:h-20 lg:h-[88px] rounded-xl border p-2 flex flex-col justify-between text-left transition-all ${
                           isSel
                             ? "border-brand-accent bg-brand-accent/10 ring-1 ring-brand-accent"
                             : isToday
@@ -868,7 +873,7 @@ export default function CoachAgendaPage() {
                       >
                         <div className="flex items-center justify-between w-full">
                           <span
-                            className={`text-[11px] font-bold tabular-metrics ${
+                            className={`text-xs sm:text-sm font-bold tabular-metrics ${
                               isToday ? "text-brand-accent" : ""
                             }`}
                           >
@@ -877,7 +882,7 @@ export default function CoachAgendaPage() {
                           {dayTodos.length > 0 && (
                             <span
                               title={`${dayTodos.length} pendiente(s)`}
-                              className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1 py-0.5 text-[9px] font-bold leading-none"
+                              className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[10px] font-bold leading-none"
                             >
                               {dayTodos.length}
                             </span>
@@ -887,22 +892,25 @@ export default function CoachAgendaPage() {
                         {uniqueClients.length > 0 ? (
                           <div className="flex items-center justify-between gap-1 w-full">
                             <div className="flex items-center -space-x-1.5 overflow-hidden">
-                              {uniqueClients.slice(0, 2).map((cid) => (
+                              {uniqueClients.slice(0, 3).map((cid) => (
                                 <ClientAvatar
                                   key={cid}
                                   client={clientMap.get(cid)}
                                   size="xs"
                                 />
                               ))}
-                              {uniqueClients.length > 2 && (
-                                <span className="pl-2 text-[9px] font-bold text-muted-foreground">
-                                  +{uniqueClients.length - 2}
+                              {uniqueClients.length > 3 && (
+                                <span className="pl-2 text-[10px] font-bold text-muted-foreground">
+                                  +{uniqueClients.length - 3}
                                 </span>
                               )}
                             </div>
+                            <span className="hidden sm:inline text-[11px] font-semibold text-muted-foreground tabular-metrics">
+                              {list.length}
+                            </span>
                           </div>
                         ) : (
-                          <span className="text-[9px] text-muted-foreground/50 leading-none">
+                          <span className="text-[10px] text-muted-foreground/50 leading-none">
                             {dayTodos.length > 0 ? "Nota" : ""}
                           </span>
                         )}
@@ -1022,7 +1030,7 @@ export default function CoachAgendaPage() {
           {/* RIGHT: INTEGRATED INTERACTIVE DAY WORKSPACE (No Modals, No Page Scroll) */}
           <div
             ref={workspaceRef}
-            className="lg:col-span-5 rounded-2xl border border-brand-accent/40 bg-card overflow-hidden lg:max-h-[480px] flex flex-col"
+            className="lg:col-span-5 rounded-2xl border border-brand-accent/40 bg-card overflow-hidden lg:h-[580px] flex flex-col"
           >
           <div className="px-4 py-3 border-b border-border space-y-2.5 bg-secondary/15 shrink-0">
             <div>
