@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   collection,
+  deleteDoc,
   doc,
   getDocs,
   query,
+  updateDoc,
   where,
   writeBatch,
 } from "firebase/firestore";
@@ -17,10 +19,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Edit3,
+  ExternalLink,
   Layers,
+  ListTodo,
   Play,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
@@ -28,7 +34,6 @@ import { Button } from "@/components/ui/button";
 import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
-  FormDrawer,
 } from "@/components/ui/FormDrawer";
 import { useToast } from "@/components/ui/ToastProvider";
 import {
@@ -50,7 +55,8 @@ import type { UserDoc } from "@/types/user";
 interface CoachTodoItem {
   id: string;
   text: string;
-  completed?: boolean;
+  date: string | null;
+  completed: boolean;
 }
 
 function buildMonthCells(year: number, month: number) {
@@ -65,6 +71,17 @@ function buildMonthCells(year: number, month: number) {
     cells.push({ dateIso: `${year}-${mm}-${dd}`, dayNum: d });
   }
   return cells;
+}
+
+function formatDayHeading(dateIso: string) {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat("es-CL", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(dt);
 }
 
 function ClientAvatar({
@@ -100,6 +117,8 @@ function ClientAvatar({
 export default function CoachAgendaPage() {
   const { profile, getIdToken } = useAuth();
   const toast = useToast();
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+
   const [todayIso] = useState(() => getSantiagoTodayIso());
   const currentWeekStart = useMemo(
     () => getWeekStartMonday(todayIso),
@@ -110,13 +129,18 @@ export default function CoachAgendaPage() {
     [currentWeekStart]
   );
 
-  const [viewMode, setViewMode] = useState<"week" | "month">("week");
+  const [viewMode, setViewMode] = useState<"month" | "week">("month");
   const [weekCursor, setWeekCursor] = useState(currentWeekStart);
   const [monthCursor, setMonthCursor] = useState(() => ({
     year: Number(todayIso.slice(0, 4)),
     month: Number(todayIso.slice(5, 7)) - 1,
   }));
   const [selectedDay, setSelectedDay] = useState(todayIso);
+
+  // Day Workspace inline mode: overview (sessions + todos) or assign template
+  const [dayTab, setDayTab] = useState<"sessions" | "assign" | "todos">(
+    "sessions"
+  );
 
   const [filterClientId, setFilterClientId] = useState("");
   const [filterType, setFilterType] = useState<"all" | SessionType>("all");
@@ -127,17 +151,26 @@ export default function CoachAgendaPage() {
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
 
-  // Quick Multi-Client Template Assign Drawer
-  const [assignOpen, setAssignOpen] = useState(false);
+  // Inline Session Editor
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDate, setEditDate] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [savingSessionEdit, setSavingSessionEdit] = useState(false);
+
+  // Inline Template Assigner (tied to selectedDay, no modal)
   const [assignTemplateId, setAssignTemplateId] = useState("");
-  const [assignDate, setAssignDate] = useState(todayIso);
   const [assignClientIds, setAssignClientIds] = useState<string[]>([]);
   const [assignBusy, setAssignBusy] = useState(false);
 
-  // Todos / Notes
+  // Todos / Pendientes (with optional date)
   const [todos, setTodos] = useState<CoachTodoItem[]>([]);
   const [newTodoText, setNewTodoText] = useState("");
+  const [newTodoForDay, setNewTodoForDay] = useState(true);
   const [savingTodo, setSavingTodo] = useState(false);
+  const [editingTodoId, setEditingTodoId] = useState<string | null>(null);
+  const [editingTodoText, setEditingTodoText] = useState("");
+  const [editingTodoDate, setEditingTodoDate] = useState<string>("");
 
   const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -184,11 +217,11 @@ export default function CoachAgendaPage() {
               (d) => ({ ...(d.data() as ScheduledSessionDoc), id: d.id })
             )
           );
-          setTemplates(
-            tplSnap.docs
-              .map((d) => ({ ...(d.data() as TemplateDoc), id: d.id }))
-              .filter((t) => t.kind === "routine" || t.kind === "week")
-          );
+          const tpls = tplSnap.docs
+            .map((d) => ({ ...(d.data() as TemplateDoc), id: d.id }))
+            .filter((t) => t.kind === "routine" || t.kind === "week");
+          setTemplates(tpls);
+          setAssignTemplateId((prev) => prev || tpls[0]?.id || "");
         }
 
         const token = await getIdToken();
@@ -274,21 +307,89 @@ export default function CoachAgendaPage() {
     return m;
   }, [filteredSessions]);
 
-  const selectedDaySessions = sessionsByDate.get(selectedDay) ?? [];
-
-  function openQuickAssign(dateIso?: string, preselectIds?: string[]) {
-    setAssignDate(dateIso || todayIso);
-    setAssignClientIds(preselectIds ?? []);
-    if (!assignTemplateId && templates.length > 0) {
-      setAssignTemplateId(templates[0].id);
+  const todosByDate = useMemo(() => {
+    const m = new Map<string, CoachTodoItem[]>();
+    for (const t of todos) {
+      if (!t.date) continue;
+      const list = m.get(t.date) ?? [];
+      list.push(t);
+      m.set(t.date, list);
     }
-    setAssignOpen(true);
+    return m;
+  }, [todos]);
+
+  const selectedDaySessions = useMemo(
+    () =>
+      (sessionsByDate.get(selectedDay) ?? []).filter((s) => s.type !== "rest"),
+    [sessionsByDate, selectedDay]
+  );
+  const selectedDayTodos = useMemo(
+    () => todosByDate.get(selectedDay) ?? [],
+    [todosByDate, selectedDay]
+  );
+  const generalTodos = useMemo(
+    () => todos.filter((t) => !t.date),
+    [todos]
+  );
+
+  function selectDayInline(
+    dateIso: string,
+    targetTab?: "sessions" | "assign" | "todos",
+    preselectClientIds?: string[]
+  ) {
+    setSelectedDay(dateIso);
+    if (targetTab) setDayTab(targetTab);
+    if (preselectClientIds) setAssignClientIds(preselectClientIds);
+    setEditingSessionId(null);
+    requestAnimationFrame(() => {
+      workspaceRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
+  }
+
+  function startEditSession(sess: ScheduledSessionDoc) {
+    setEditingSessionId(sess.id);
+    setEditTitle(sess.title);
+    setEditDate(sess.date);
+    setEditNotes(sess.coachNotes ?? "");
+  }
+
+  async function saveSessionEdit(sessId: string) {
+    if (!editTitle.trim() || !editDate) return;
+    setSavingSessionEdit(true);
+    try {
+      const db = getFirebaseDb();
+      await updateDoc(doc(db, "scheduledSessions", sessId), {
+        title: editTitle.trim(),
+        date: editDate,
+        weekStartDate: getWeekStartMonday(editDate),
+        coachNotes: editNotes.trim(),
+        updatedAt: new Date().toISOString(),
+      });
+      toast.success("Sesión actualizada.");
+      setEditingSessionId(null);
+      triggerReload();
+    } catch {
+      toast.error("No se pudo actualizar la sesión.");
+    } finally {
+      setSavingSessionEdit(false);
+    }
+  }
+
+  async function deleteSession(sessId: string) {
+    try {
+      await deleteDoc(doc(getFirebaseDb(), "scheduledSessions", sessId));
+      toast.success("Sesión eliminada.");
+      triggerReload();
+    } catch {
+      toast.error("No se pudo eliminar la sesión.");
+    }
   }
 
   async function handleQuickAssign() {
-    if (!profile || !assignTemplateId || assignClientIds.length === 0 || !assignDate) {
-      return;
-    }
+    if (!profile || !assignTemplateId || assignClientIds.length === 0) return;
     const tpl = templates.find((t) => t.id === assignTemplateId);
     if (!tpl) return;
 
@@ -334,7 +435,7 @@ export default function CoachAgendaPage() {
 
       for (const cId of assignClientIds) {
         if (tpl.kind === "week") {
-          const monday = getWeekStartMonday(assignDate);
+          const monday = getWeekStartMonday(selectedDay);
           const items =
             (tpl.payload as { sessions?: Array<Record<string, unknown>> })
               ?.sessions ?? [];
@@ -342,7 +443,7 @@ export default function CoachAgendaPage() {
             writeOne(cId, it, addDaysIso(monday, Number(it.dayOffset ?? 0)), idx)
           );
         } else {
-          writeOne(cId, tpl.payload as Record<string, unknown>, assignDate, 0);
+          writeOne(cId, tpl.payload as Record<string, unknown>, selectedDay, 0);
         }
       }
 
@@ -350,7 +451,8 @@ export default function CoachAgendaPage() {
       toast.success(
         `Plantilla "${tpl.name}" asignada a ${assignClientIds.length} alumno(s).`
       );
-      setAssignOpen(false);
+      setAssignClientIds([]);
+      setDayTab("sessions");
       triggerReload();
     } catch {
       toast.error("No se pudo asignar la plantilla.");
@@ -405,7 +507,10 @@ export default function CoachAgendaPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ text: newTodoText.trim() }),
+        body: JSON.stringify({
+          text: newTodoText.trim(),
+          date: newTodoForDay ? selectedDay : null,
+        }),
       });
       if (res.ok) {
         setNewTodoText("");
@@ -430,6 +535,26 @@ export default function CoachAgendaPage() {
     triggerReload();
   }
 
+  async function handleSaveTodoEdit(id: string) {
+    if (!editingTodoText.trim()) return;
+    const token = await getIdToken();
+    if (!token) return;
+    await fetch("/api/coach/todos", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        id,
+        text: editingTodoText.trim(),
+        date: editingTodoDate || null,
+      }),
+    });
+    setEditingTodoId(null);
+    triggerReload();
+  }
+
   async function handleDeleteTodo(id: string) {
     const token = await getIdToken();
     if (!token) return;
@@ -443,12 +568,12 @@ export default function CoachAgendaPage() {
   return (
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="space-y-6">
-        {/* Header */}
+        {/* Header + View Switch + Filters */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-border pb-4">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
               <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Centro operativo · Todos tus alumnos
+              Calendario interactivo · Sesiones y pendientes
             </div>
             <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
               AGENDA DEL ENTRENADOR
@@ -456,29 +581,33 @@ export default function CoachAgendaPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => openQuickAssign(selectedDay)}
-              disabled={templates.length === 0}
-              className="rounded-full font-bold uppercase tracking-wider px-4 h-9 text-xs gap-1.5"
+            <select
+              value={filterClientId}
+              onChange={(e) => setFilterClientId(e.target.value)}
+              className="rounded-full border border-input bg-card px-3.5 py-1.5 text-xs font-medium h-9"
             >
-              <Layers className="h-3.5 w-3.5" />
-              Asignar plantilla rápido
-            </Button>
+              <option value="">Todos los alumnos ({clients.length})</option>
+              {clients.map((c) => (
+                <option key={c.uid} value={c.uid}>
+                  {c.firstName} {c.lastName}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterType}
+              onChange={(e) =>
+                setFilterType(e.target.value as "all" | SessionType)
+              }
+              className="rounded-full border border-input bg-card px-3.5 py-1.5 text-xs font-medium h-9"
+            >
+              <option value="all">Todos los tipos</option>
+              <option value="training">Entrenamiento</option>
+              <option value="running">Corrida</option>
+              <option value="tactical">Táctica</option>
+            </select>
 
             <div className="inline-flex rounded-full border border-border bg-card p-1">
-              <button
-                type="button"
-                onClick={() => setViewMode("week")}
-                className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors ${
-                  viewMode === "week"
-                    ? "bg-brand-accent text-black"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Semana
-              </button>
               <button
                 type="button"
                 onClick={() => setViewMode("month")}
@@ -490,131 +619,109 @@ export default function CoachAgendaPage() {
               >
                 Mes
               </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("week")}
+                className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors ${
+                  viewMode === "week"
+                    ? "bg-brand-accent text-black"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Semana
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Filters Strip */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            value={filterClientId}
-            onChange={(e) => setFilterClientId(e.target.value)}
-            className="rounded-xl border border-input bg-card px-3 py-1.5 text-xs font-medium"
-          >
-            <option value="">Todos los alumnos ({clients.length})</option>
-            {clients.map((c) => (
-              <option key={c.uid} value={c.uid}>
-                {c.firstName} {c.lastName}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={filterType}
-            onChange={(e) =>
-              setFilterType(e.target.value as "all" | SessionType)
-            }
-            className="rounded-xl border border-input bg-card px-3 py-1.5 text-xs font-medium"
-          >
-            <option value="all">Todos los tipos</option>
-            <option value="training">Entrenamiento</option>
-            <option value="running">Corrida</option>
-            <option value="tactical">Táctica</option>
-          </select>
-        </div>
-
-        {/* Missing Planning Alerts */}
+        {/* Missing Planning Strip */}
         {!loading &&
           (missingThisWeek.length > 0 || missingNextWeek.length > 0) && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-destructive">
-                    <AlertCircle className="h-3.5 w-3.5" />
-                    Sin asignar esta semana ({missingThisWeek.length})
-                  </span>
-                  {missingThisWeek.length > 0 && templates.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {missingThisWeek.length > 0 && (
+                <div className="rounded-2xl border border-border bg-card p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-destructive">
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      Sin asignar esta semana ({missingThisWeek.length})
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
-                        openQuickAssign(
-                          todayIso,
+                        selectDayInline(
+                          selectedDay,
+                          "assign",
                           missingThisWeek.map((c) => c.uid)
                         )
                       }
                       className="text-[11px] font-bold text-brand-accent hover:underline"
                     >
-                      Asignar a todos
+                      Planificar abajo
                     </button>
-                  )}
-                </div>
-                {missingThisWeek.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Todos tus alumnos activos tienen sesiones esta semana.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
                     {missingThisWeek.map((c) => (
-                      <Link
+                      <button
                         key={c.uid}
-                        href={`/coach/alumnos/${c.uid}`}
-                        className="inline-flex items-center gap-2 rounded-full border border-border bg-secondary/40 pr-3 pl-1 py-1 text-xs font-semibold hover:border-brand-accent transition-colors"
+                        type="button"
+                        onClick={() =>
+                          selectDayInline(selectedDay, "assign", [c.uid])
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/40 pr-2.5 pl-1 py-0.5 text-xs font-semibold hover:border-brand-accent transition-colors"
                       >
                         <ClientAvatar client={c} size="xs" />
                         <span>
                           {c.firstName} {c.lastName}
                         </span>
-                      </Link>
+                      </button>
                     ))}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
-              <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-brand-accent">
-                    <CalendarDays className="h-3.5 w-3.5" />
-                    Falta planificar próxima semana ({missingNextWeek.length})
-                  </span>
-                  {missingNextWeek.length > 0 && templates.length > 0 && (
+              {missingNextWeek.length > 0 && (
+                <div className="rounded-2xl border border-border bg-card p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-brand-accent">
+                      <CalendarDays className="h-3.5 w-3.5" />
+                      Falta próxima semana ({missingNextWeek.length})
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
-                        openQuickAssign(
+                        selectDayInline(
                           nextWeekStart,
+                          "assign",
                           missingNextWeek.map((c) => c.uid)
                         )
                       }
                       className="text-[11px] font-bold text-brand-accent hover:underline"
                     >
-                      Asignar plantilla
+                      Planificar abajo
                     </button>
-                  )}
-                </div>
-                {missingNextWeek.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Toda la próxima semana está planificada.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
                     {missingNextWeek.map((c) => (
                       <div
                         key={c.uid}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/40 pr-2 pl-1 py-1 text-xs font-semibold"
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/40 pr-1.5 pl-1 py-0.5 text-xs font-semibold"
                       >
-                        <Link
-                          href={`/coach/alumnos/${c.uid}`}
-                          className="inline-flex items-center gap-2 hover:underline"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            selectDayInline(nextWeekStart, "assign", [c.uid])
+                          }
+                          className="inline-flex items-center gap-1.5 hover:underline"
                         >
                           <ClientAvatar client={c} size="xs" />
                           <span>
                             {c.firstName} {c.lastName}
                           </span>
-                        </Link>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleCopyWeekForClient(c.uid)}
-                          title="Duplicar su semana actual a la próxima"
+                          title="Duplicar semana actual a la próxima"
                           className="p-1 rounded-full text-muted-foreground hover:text-brand-accent"
                         >
                           <Copy className="h-3 w-3" />
@@ -622,14 +729,155 @@ export default function CoachAgendaPage() {
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
-        {/* WEEK VIEW */}
-        {viewMode === "week" ? (
-          <div className="space-y-4">
+        {/* FULL-WIDTH INTERACTIVE CALENDAR */}
+        {viewMode === "month" ? (
+          <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setMonthCursor((p) => {
+                    const dt = new Date(Date.UTC(p.year, p.month - 1, 1));
+                    return {
+                      year: dt.getUTCFullYear(),
+                      month: dt.getUTCMonth(),
+                    };
+                  })
+                }
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-extrabold uppercase tracking-wider">
+                  {monthLabel}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setMonthCursor({
+                      year: Number(todayIso.slice(0, 4)),
+                      month: Number(todayIso.slice(5, 7)) - 1,
+                    });
+                    selectDayInline(todayIso);
+                  }}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  Hoy
+                </Button>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setMonthCursor((p) => {
+                    const dt = new Date(Date.UTC(p.year, p.month + 1, 1));
+                    return {
+                      year: dt.getUTCFullYear(),
+                      month: dt.getUTCMonth(),
+                    };
+                  })
+                }
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase text-muted-foreground">
+              {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => (
+                <div key={d} className="py-1">
+                  {d}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+              {monthCells.map((cell, idx) => {
+                if (!cell.dateIso) {
+                  return <div key={`empty_${idx}`} className="h-20 sm:h-24" />;
+                }
+                const list = (sessionsByDate.get(cell.dateIso) ?? []).filter(
+                  (s) => s.type !== "rest"
+                );
+                const dayTodos = (todosByDate.get(cell.dateIso) ?? []).filter(
+                  (t) => !t.completed
+                );
+                const isSel = selectedDay === cell.dateIso;
+                const isToday = todayIso === cell.dateIso;
+                const uniqueClients = Array.from(
+                  new Set(list.map((s) => s.clientId))
+                );
+                return (
+                  <button
+                    key={cell.dateIso}
+                    type="button"
+                    onClick={() => selectDayInline(cell.dateIso!)}
+                    className={`h-20 sm:h-24 rounded-xl border p-2 flex flex-col justify-between text-left transition-all ${
+                      isSel
+                        ? "border-brand-accent bg-brand-accent/10 ring-1 ring-brand-accent"
+                        : isToday
+                        ? "border-foreground/50 bg-secondary/20"
+                        : "border-border hover:border-foreground/30 hover:bg-secondary/15"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span
+                        className={`text-xs font-bold tabular-metrics ${
+                          isToday ? "text-brand-accent" : ""
+                        }`}
+                      >
+                        {cell.dayNum}
+                      </span>
+                      {dayTodos.length > 0 && (
+                        <span
+                          title={`${dayTodos.length} pendiente(s)`}
+                          className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[9px] font-bold"
+                        >
+                          <ListTodo className="h-2.5 w-2.5" />
+                          {dayTodos.length}
+                        </span>
+                      )}
+                    </div>
+
+                    {uniqueClients.length > 0 ? (
+                      <div className="flex items-center justify-between gap-1 w-full">
+                        <div className="flex items-center -space-x-1.5 overflow-hidden">
+                          {uniqueClients.slice(0, 3).map((cid) => (
+                            <ClientAvatar
+                              key={cid}
+                              client={clientMap.get(cid)}
+                              size="xs"
+                            />
+                          ))}
+                          {uniqueClients.length > 3 && (
+                            <span className="pl-2 text-[10px] font-bold text-muted-foreground">
+                              +{uniqueClients.length - 3}
+                            </span>
+                          )}
+                        </div>
+                        <span className="hidden sm:inline text-[10px] text-muted-foreground tabular-metrics">
+                          {list.length}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-muted-foreground/50">
+                        {dayTodos.length > 0 ? "Pendientes" : ""}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          /* WEEK VIEW */
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-bold uppercase tracking-wider">
                 Semana · {formatWeekRangeLabel(weekCursor)}
@@ -646,7 +894,10 @@ export default function CoachAgendaPage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setWeekCursor(currentWeekStart)}
+                  onClick={() => {
+                    setWeekCursor(currentWeekStart);
+                    selectDayInline(todayIso);
+                  }}
                   className="h-8 px-3 text-xs"
                 >
                   Hoy
@@ -667,11 +918,28 @@ export default function CoachAgendaPage() {
                 const dayList = (sessionsByDate.get(day.dateIso) ?? []).filter(
                   (s) => s.type !== "rest"
                 );
+                const dayTodos = (todosByDate.get(day.dateIso) ?? []).filter(
+                  (t) => !t.completed
+                );
+                const isSel = selectedDay === day.dateIso;
                 return (
                   <div
                     key={day.dateIso}
-                    className={`rounded-2xl border bg-card p-3.5 space-y-3 min-h-[190px] ${
-                      day.isToday ? "border-brand-accent" : "border-border"
+                    onClick={() => selectDayInline(day.dateIso)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        selectDayInline(day.dateIso);
+                      }
+                    }}
+                    className={`rounded-2xl border bg-card p-3.5 space-y-3 min-h-[190px] cursor-pointer transition-all ${
+                      isSel
+                        ? "border-brand-accent ring-1 ring-brand-accent"
+                        : day.isToday
+                        ? "border-foreground/50"
+                        : "border-border hover:border-foreground/30"
                     }`}
                   >
                     <div className="flex items-center justify-between border-b border-border pb-2">
@@ -684,25 +952,20 @@ export default function CoachAgendaPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        {dayTodos.length > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[10px] font-bold">
+                            {dayTodos.length}
+                          </span>
+                        )}
                         <span className="text-[11px] text-muted-foreground tabular-metrics">
                           {dayList.length}
                         </span>
-                        {templates.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickAssign(day.dateIso)}
-                            title="Asignar plantilla en este día"
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border hover:border-brand-accent text-brand-accent"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
-                        )}
                       </div>
                     </div>
 
                     {dayList.length === 0 ? (
                       <div className="text-[11px] text-muted-foreground py-4 text-center">
-                        Libre
+                        Clic para planificar
                       </div>
                     ) : (
                       <div className="space-y-2">
@@ -712,47 +975,28 @@ export default function CoachAgendaPage() {
                           return (
                             <div
                               key={sess.id}
-                              className="rounded-xl border border-border bg-secondary/25 p-2.5 space-y-1.5"
+                              className="rounded-xl border border-border bg-secondary/25 p-2 space-y-1"
                             >
-                              <Link
-                                href={`/coach/alumnos/${sess.clientId}`}
-                                className="flex items-center gap-2 hover:underline"
-                              >
+                              <div className="flex items-center gap-1.5">
                                 <ClientAvatar client={c} size="xs" />
                                 <span className="text-xs font-bold truncate">
                                   {c
                                     ? `${c.firstName} ${c.lastName}`
                                     : "Alumno"}
                                 </span>
-                              </Link>
+                              </div>
                               <div className="text-[11px] text-muted-foreground truncate">
-                                {sess.type === "running"
-                                  ? "🏃 "
-                                  : sess.type === "tactical"
-                                  ? "⚽ "
-                                  : ""}
                                 {sess.title}
                               </div>
-                              <div className="flex items-center justify-between gap-1 pt-0.5">
-                                <span
-                                  className={`text-[10px] font-bold uppercase ${
-                                    isDone
-                                      ? "text-brand-accent"
-                                      : "text-muted-foreground"
-                                  }`}
-                                >
-                                  {isDone ? "Completada" : "Pendiente"}
-                                </span>
-                                {!isDone && (
-                                  <Link
-                                    href={`/coach/sesion-en-vivo/${sess.id}`}
-                                    className="inline-flex items-center gap-0.5 text-[10px] font-bold uppercase text-brand-accent hover:underline"
-                                  >
-                                    <Play className="h-2.5 w-2.5 fill-current" />
-                                    En vivo
-                                  </Link>
-                                )}
-                              </div>
+                              <span
+                                className={`text-[10px] font-bold uppercase block ${
+                                  isDone
+                                    ? "text-brand-accent"
+                                    : "text-muted-foreground"
+                                }`}
+                              >
+                                {isDone ? "Completada" : "Pendiente"}
+                              </span>
                             </div>
                           );
                         })}
@@ -763,165 +1007,236 @@ export default function CoachAgendaPage() {
               })}
             </div>
           </div>
-        ) : (
-          /* MONTH VIEW */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-8 rounded-2xl border border-border bg-card p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setMonthCursor((p) => {
-                      const dt = new Date(Date.UTC(p.year, p.month - 1, 1));
-                      return {
-                        year: dt.getUTCFullYear(),
-                        month: dt.getUTCMonth(),
-                      };
-                    })
-                  }
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <span className="text-sm font-extrabold uppercase tracking-wider">
-                  {monthLabel}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setMonthCursor((p) => {
-                      const dt = new Date(Date.UTC(p.year, p.month + 1, 1));
-                      return {
-                        year: dt.getUTCFullYear(),
-                        month: dt.getUTCMonth(),
-                      };
-                    })
-                  }
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
+        )}
 
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase text-muted-foreground">
-                {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => (
-                  <div key={d} className="py-1">
-                    {d}
-                  </div>
-                ))}
+        {/* INTEGRATED INTERACTIVE DAY WORKSPACE (No Modals, No Lateral Drawers) */}
+        <div
+          ref={workspaceRef}
+          className="rounded-2xl border border-brand-accent/40 bg-card overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-secondary/15">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-widest text-brand-accent">
+                Día seleccionado · {selectedDay}
               </div>
-
-              <div className="grid grid-cols-7 gap-1.5">
-                {monthCells.map((cell, idx) => {
-                  if (!cell.dateIso) {
-                    return <div key={`empty_${idx}`} className="h-16" />;
-                  }
-                  const list = (sessionsByDate.get(cell.dateIso) ?? []).filter(
-                    (s) => s.type !== "rest"
-                  );
-                  const isSel = selectedDay === cell.dateIso;
-                  const isToday = todayIso === cell.dateIso;
-                  const uniqueClients = Array.from(
-                    new Set(list.map((s) => s.clientId))
-                  );
-                  return (
-                    <button
-                      key={cell.dateIso}
-                      type="button"
-                      onClick={() => setSelectedDay(cell.dateIso!)}
-                      className={`h-16 rounded-xl border p-1.5 flex flex-col justify-between text-left transition-colors ${
-                        isSel
-                          ? "border-brand-accent bg-secondary/40"
-                          : isToday
-                          ? "border-foreground/40"
-                          : "border-border hover:border-foreground/30"
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold tabular-metrics">
-                        {cell.dayNum}
-                      </span>
-                      {uniqueClients.length > 0 && (
-                        <div className="flex items-center -space-x-1.5 overflow-hidden">
-                          {uniqueClients.slice(0, 3).map((cid) => (
-                            <ClientAvatar
-                              key={cid}
-                              client={clientMap.get(cid)}
-                              size="xs"
-                            />
-                          ))}
-                          {uniqueClients.length > 3 && (
-                            <span className="pl-2 text-[10px] font-bold text-muted-foreground">
-                              +{uniqueClients.length - 3}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase capitalize">
+                {formatDayHeading(selectedDay)}
+              </h2>
             </div>
 
-            <div className="lg:col-span-4 rounded-2xl border border-border bg-card p-5 space-y-4 h-fit">
-              <div className="border-b border-border pb-3 flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                    Sesiones del día
-                  </div>
-                  <div className="font-display text-2xl font-extrabold tabular-metrics mt-0.5">
-                    {selectedDay}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDayTab("sessions")}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                  dayTab === "sessions"
+                    ? "bg-brand-accent text-black"
+                    : "border border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Sesiones ({selectedDaySessions.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDayTab("assign")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                  dayTab === "assign"
+                    ? "bg-brand-accent text-black"
+                    : "border border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Planificar aquí
+              </button>
+              <button
+                type="button"
+                onClick={() => setDayTab("todos")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                  dayTab === "todos"
+                    ? "bg-brand-accent text-black"
+                    : "border border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <ListTodo className="h-3.5 w-3.5" />
+                Pendientes (
+                {selectedDayTodos.filter((t) => !t.completed).length})
+              </button>
+            </div>
+          </div>
+
+          {/* TAB 1: SESSIONS OF SELECTED DAY (Review / Edit / Move / Live) */}
+          {dayTab === "sessions" && (
+            <div className="p-5 space-y-4">
+              {selectedDaySessions.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-3">
+                  <p className="text-sm text-muted-foreground">
+                    No hay sesiones asignadas para este día.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => setDayTab("assign")}
+                      className="rounded-full text-xs font-bold uppercase gap-1.5"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Asignar plantilla en este día
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDayTab("todos")}
+                      className="rounded-full text-xs font-bold uppercase gap-1.5"
+                    >
+                      <ListTodo className="h-3.5 w-3.5" />
+                      Agregar pendiente
+                    </Button>
                   </div>
                 </div>
-                {templates.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openQuickAssign(selectedDay)}
-                    className="rounded-full text-xs gap-1 h-8"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Asignar
-                  </Button>
-                )}
-              </div>
-
-              {selectedDaySessions.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-4">
-                  Sin sesiones programadas este día.
-                </p>
               ) : (
-                <div className="space-y-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {selectedDaySessions.map((sess) => {
                     const c = clientMap.get(sess.clientId);
+                    const isDone = sess.status === "completed";
+                    const isEditing = editingSessionId === sess.id;
                     return (
                       <div
                         key={sess.id}
-                        className="rounded-xl border border-border bg-secondary/20 p-3 flex items-center justify-between gap-3"
+                        className="rounded-xl border border-border bg-secondary/20 p-4 space-y-3"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <ClientAvatar client={c} size="sm" />
-                          <div className="min-w-0">
-                            <Link
-                              href={`/coach/alumnos/${sess.clientId}`}
-                              className="text-xs font-bold hover:underline block truncate"
-                            >
-                              {c ? `${c.firstName} ${c.lastName}` : "Alumno"}
-                            </Link>
-                            <div className="text-[11px] text-muted-foreground truncate">
-                              {sess.title} ·{" "}
-                              {sess.status === "completed"
-                                ? "Completada"
-                                : "Pendiente"}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <ClientAvatar client={c} size="sm" />
+                            <div className="min-w-0">
+                              <Link
+                                href={`/coach/alumnos/${sess.clientId}`}
+                                className="text-sm font-bold hover:underline flex items-center gap-1 truncate"
+                              >
+                                {c
+                                  ? `${c.firstName} ${c.lastName}`
+                                  : "Alumno"}
+                                <ExternalLink className="h-3 w-3 text-muted-foreground shrink-0" />
+                              </Link>
+                              <div className="text-xs text-muted-foreground truncate">
+                                {sess.type === "running"
+                                  ? "Corrida"
+                                  : sess.type === "tactical"
+                                  ? "Táctica"
+                                  : "Entrenamiento"}{" "}
+                                ·{" "}
+                                <span
+                                  className={
+                                    isDone
+                                      ? "text-brand-accent font-semibold"
+                                      : ""
+                                  }
+                                >
+                                  {isDone ? "Completada" : "Pendiente"}
+                                </span>
+                              </div>
                             </div>
                           </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!isDone && (
+                              <Link
+                                href={`/coach/sesion-en-vivo/${sess.id}`}
+                                className="inline-flex items-center gap-1 rounded-full bg-brand-accent text-black px-2.5 py-1 text-[10px] font-bold uppercase"
+                              >
+                                <Play className="h-2.5 w-2.5 fill-current" />
+                                En vivo
+                              </Link>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditing
+                                  ? setEditingSessionId(null)
+                                  : startEditSession(sess)
+                              }
+                              title="Editar sesión"
+                              className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
+                            >
+                              {isEditing ? (
+                                <X className="h-3.5 w-3.5" />
+                              ) : (
+                                <Edit3 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteSession(sess.id)}
+                              title="Eliminar sesión"
+                              className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
-                        {sess.type !== "rest" && sess.status !== "completed" && (
-                          <Link
-                            href={`/coach/sesion-en-vivo/${sess.id}`}
-                            className="shrink-0 rounded-full bg-brand-accent text-black px-2.5 py-1 text-[10px] font-bold uppercase"
-                          >
-                            En vivo
-                          </Link>
+
+                        {!isEditing ? (
+                          <div className="space-y-1">
+                            <div className="text-sm font-semibold">
+                              {sess.title}
+                            </div>
+                            {sess.coachNotes && (
+                              <p className="text-xs text-muted-foreground">
+                                {sess.coachNotes}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5 pt-2 border-t border-border">
+                            <div>
+                              <label className={FIELD_LABEL_CLASS}>
+                                Título
+                              </label>
+                              <input
+                                value={editTitle}
+                                onChange={(e) => setEditTitle(e.target.value)}
+                                className={FIELD_INPUT_CLASS}
+                              />
+                            </div>
+                            <div>
+                              <label className={FIELD_LABEL_CLASS}>
+                                Mover a fecha
+                              </label>
+                              <input
+                                type="date"
+                                value={editDate}
+                                onChange={(e) => setEditDate(e.target.value)}
+                                className={FIELD_INPUT_CLASS}
+                              />
+                            </div>
+                            <div>
+                              <label className={FIELD_LABEL_CLASS}>
+                                Notas para el alumno
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={editNotes}
+                                onChange={(e) => setEditNotes(e.target.value)}
+                                className={FIELD_INPUT_CLASS}
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setEditingSessionId(null)}
+                                className="h-8 text-xs"
+                              >
+                                Cancelar
+                              </Button>
+                              <Button
+                                size="sm"
+                                disabled={savingSessionEdit}
+                                onClick={() => saveSessionEdit(sess.id)}
+                                className="h-8 text-xs font-bold"
+                              >
+                                {savingSessionEdit ? "Guardando..." : "Guardar"}
+                              </Button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );
@@ -929,191 +1244,361 @@ export default function CoachAgendaPage() {
                 </div>
               )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Integrated Coach Pending Notes */}
-        <div className="rounded-2xl border border-border bg-card overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-              Notas rápidas / pendientes ({todos.filter((t) => !t.completed).length})
-            </span>
-          </div>
-          <form
-            onSubmit={handleAddTodo}
-            className="p-3.5 border-b border-border flex items-center gap-2"
-          >
-            <input
-              value={newTodoText}
-              onChange={(e) => setNewTodoText(e.target.value)}
-              placeholder="Ej. Ajustar ritmo de 21K a Lucas para el sábado..."
-              className="flex-1 min-w-0 rounded-xl border border-input bg-secondary/50 px-3 py-2 text-xs"
-            />
-            <Button
-              type="submit"
-              size="sm"
-              disabled={savingTodo || !newTodoText.trim()}
-              className="rounded-xl h-8 px-3 text-xs font-bold uppercase gap-1 shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Agregar
-            </Button>
-          </form>
-          {todos.length === 0 ? (
-            <div className="p-4 text-xs text-muted-foreground">
-              Sin notas pendientes.
-            </div>
-          ) : (
-            <div className="divide-y divide-border">
-              {todos.slice(0, 6).map((t) => (
-                <div
-                  key={t.id}
-                  className="px-5 py-2.5 flex items-center justify-between gap-3"
-                >
-                  <span
-                    className={`text-xs ${
-                      t.completed
-                        ? "line-through text-muted-foreground"
-                        : "text-foreground"
-                    }`}
+          {/* TAB 2: INLINE ASSIGN TEMPLATE ON THIS DAY */}
+          {dayTab === "assign" && (
+            <div className="p-5 space-y-4">
+              {templates.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    Todavía no tenés plantillas de rutina o semana creadas.
+                  </p>
+                  <Link
+                    href="/coach/plantillas"
+                    className="inline-block text-xs font-bold text-brand-accent hover:underline"
                   >
-                    {t.text}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTodo(t)}
-                      className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-border text-brand-accent"
+                    Ir a Plantillas →
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-5 space-y-3">
+                    <label className={FIELD_LABEL_CLASS}>
+                      1. Elegí plantilla (Rutina o Semana)
+                    </label>
+                    <select
+                      value={assignTemplateId}
+                      onChange={(e) => setAssignTemplateId(e.target.value)}
+                      className={FIELD_INPUT_CLASS}
                     >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteTodo(t.id)}
-                      className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          [{t.kind === "week" ? "Semana" : "Rutina"}] {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      Si elegís una plantilla de <strong>Semana</strong>, se
+                      programará toda la semana correspondiente al{" "}
+                      <strong>{selectedDay}</strong>. Si es{" "}
+                      <strong>Rutina</strong>, se asignará exactamente en{" "}
+                      <strong>{selectedDay}</strong>.
+                    </p>
+                  </div>
+
+                  <div className="lg:col-span-7 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className={FIELD_LABEL_CLASS}>
+                        2. Elegí alumno(s) ({assignClientIds.length})
+                      </label>
+                      <div className="flex items-center gap-2 text-xs">
+                        {missingThisWeek.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAssignClientIds(
+                                missingThisWeek.map((c) => c.uid)
+                              )
+                            }
+                            className="font-semibold text-brand-accent hover:underline"
+                          >
+                            Sin asignar ({missingThisWeek.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignClientIds(
+                              assignClientIds.length === clients.length
+                                ? []
+                                : clients.map((c) => c.uid)
+                            )
+                          }
+                          className="font-semibold text-muted-foreground hover:text-foreground"
+                        >
+                          {assignClientIds.length === clients.length
+                            ? "Quitar todos"
+                            : "Todos"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {clients.map((c) => {
+                        const selected = assignClientIds.includes(c.uid);
+                        return (
+                          <button
+                            key={c.uid}
+                            type="button"
+                            onClick={() =>
+                              setAssignClientIds((prev) =>
+                                selected
+                                  ? prev.filter((id) => id !== c.uid)
+                                  : [...prev, c.uid]
+                              )
+                            }
+                            className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                              selected
+                                ? "border-brand-accent bg-brand-accent/15 text-foreground"
+                                : "border-border bg-secondary/30 text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            <ClientAvatar client={c} size="xs" />
+                            <span>
+                              {c.firstName} {c.lastName}
+                            </span>
+                            {selected && (
+                              <Check className="h-3 w-3 text-brand-accent" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <Button
+                        type="button"
+                        disabled={
+                          assignBusy ||
+                          !assignTemplateId ||
+                          assignClientIds.length === 0
+                        }
+                        onClick={handleQuickAssign}
+                        className="rounded-full px-5 h-9 text-xs font-bold uppercase tracking-wider"
+                      >
+                        {assignBusy
+                          ? "Asignando..."
+                          : `Asignar en ${selectedDay} (${assignClientIds.length})`}
+                      </Button>
+                    </div>
                   </div>
                 </div>
-              ))}
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: PENDIENTES DEL DÍA + GENERALES */}
+          {dayTab === "todos" && (
+            <div className="p-5 space-y-5">
+              <form
+                onSubmit={handleAddTodo}
+                className="flex flex-col sm:flex-row sm:items-center gap-2"
+              >
+                <input
+                  value={newTodoText}
+                  onChange={(e) => setNewTodoText(e.target.value)}
+                  placeholder={`Agregar pendiente ${
+                    newTodoForDay ? `para el ${selectedDay}` : "general"
+                  }...`}
+                  className="flex-1 min-w-0 rounded-xl border border-input bg-secondary/40 px-3.5 py-2 text-sm"
+                />
+                <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground px-2 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={newTodoForDay}
+                    onChange={(e) => setNewTodoForDay(e.target.checked)}
+                  />
+                  En fecha ({selectedDay})
+                </label>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={savingTodo || !newTodoText.trim()}
+                  className="rounded-xl h-9 px-4 text-xs font-bold uppercase gap-1 shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Agregar
+                </Button>
+              </form>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Day Todos */}
+                <div className="rounded-xl border border-border bg-secondary/15 p-4 space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-widest text-brand-accent">
+                    Pendientes del {selectedDay} ({selectedDayTodos.length})
+                  </div>
+                  {selectedDayTodos.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Sin pendientes asignados a este día.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {selectedDayTodos.map((t) => (
+                        <TodoRow
+                          key={t.id}
+                          todo={t}
+                          isEditing={editingTodoId === t.id}
+                          editText={editingTodoText}
+                          editDate={editingTodoDate}
+                          onStartEdit={() => {
+                            setEditingTodoId(t.id);
+                            setEditingTodoText(t.text);
+                            setEditingTodoDate(t.date ?? "");
+                          }}
+                          onCancelEdit={() => setEditingTodoId(null)}
+                          onChangeText={setEditingTodoText}
+                          onChangeDate={setEditingTodoDate}
+                          onSaveEdit={() => handleSaveTodoEdit(t.id)}
+                          onToggle={() => handleToggleTodo(t)}
+                          onDelete={() => handleDeleteTodo(t.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* General Todos */}
+                <div className="rounded-xl border border-border bg-secondary/15 p-4 space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                    Pendientes generales sin fecha ({generalTodos.length})
+                  </div>
+                  {generalTodos.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Sin pendientes generales.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {generalTodos.map((t) => (
+                        <TodoRow
+                          key={t.id}
+                          todo={t}
+                          isEditing={editingTodoId === t.id}
+                          editText={editingTodoText}
+                          editDate={editingTodoDate}
+                          onStartEdit={() => {
+                            setEditingTodoId(t.id);
+                            setEditingTodoText(t.text);
+                            setEditingTodoDate(t.date ?? "");
+                          }}
+                          onCancelEdit={() => setEditingTodoId(null)}
+                          onChangeText={setEditingTodoText}
+                          onChangeDate={setEditingTodoDate}
+                          onSaveEdit={() => handleSaveTodoEdit(t.id)}
+                          onToggle={() => handleToggleTodo(t)}
+                          onDelete={() => handleDeleteTodo(t.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>
       </div>
+    </AppShell>
+  );
+}
 
-      {/* Quick Multi-Client Template Assignment Drawer */}
-      <FormDrawer
-        open={assignOpen}
-        onClose={() => setAssignOpen(false)}
-        eyebrow="Acción rápida"
-        title="ASIGNAR PLANTILLA A ALUMNOS"
-        subtitle="Carga una rutina o semana completa a uno o varios alumnos de una sola vez."
-        footer={
-          <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
+function TodoRow({
+  todo,
+  isEditing,
+  editText,
+  editDate,
+  onStartEdit,
+  onCancelEdit,
+  onChangeText,
+  onChangeDate,
+  onSaveEdit,
+  onToggle,
+  onDelete,
+}: {
+  todo: CoachTodoItem;
+  isEditing: boolean;
+  editText: string;
+  editDate: string;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onChangeText: (v: string) => void;
+  onChangeDate: (v: string) => void;
+  onSaveEdit: () => void;
+  onToggle: () => void;
+  onDelete: () => void;
+}) {
+  if (isEditing) {
+    return (
+      <div className="rounded-lg border border-border bg-card p-2.5 space-y-2">
+        <input
+          value={editText}
+          onChange={(e) => onChangeText(e.target.value)}
+          className="w-full rounded-lg border border-input bg-secondary/40 px-2.5 py-1.5 text-xs"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <input
+            type="date"
+            value={editDate}
+            onChange={(e) => onChangeDate(e.target.value)}
+            className="rounded-lg border border-input bg-secondary/40 px-2 py-1 text-xs"
+          />
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
+              size="sm"
               variant="outline"
-              onClick={() => setAssignOpen(false)}
-              className="rounded-full h-10 px-5 text-xs"
+              onClick={onCancelEdit}
+              className="h-7 px-2 text-xs"
             >
               Cancelar
             </Button>
             <Button
               type="button"
-              disabled={
-                assignBusy || !assignTemplateId || assignClientIds.length === 0
-              }
-              onClick={handleQuickAssign}
-              className="rounded-full h-10 px-6 text-xs font-bold uppercase tracking-wider"
+              size="sm"
+              onClick={onSaveEdit}
+              className="h-7 px-2.5 text-xs font-bold"
             >
-              {assignBusy
-                ? "Asignando..."
-                : `Asignar (${assignClientIds.length})`}
+              Guardar
             </Button>
           </div>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <label className={FIELD_LABEL_CLASS}>Plantilla *</label>
-            <select
-              value={assignTemplateId}
-              onChange={(e) => setAssignTemplateId(e.target.value)}
-              className={FIELD_INPUT_CLASS}
-            >
-              <option value="">Seleccionar plantilla...</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  [{t.kind === "week" ? "Semana" : "Rutina"}] {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className={FIELD_LABEL_CLASS}>Fecha / Semana *</label>
-            <input
-              type="date"
-              value={assignDate}
-              onChange={(e) => setAssignDate(e.target.value)}
-              className={FIELD_INPUT_CLASS}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className={FIELD_LABEL_CLASS}>
-                Alumnos ({assignClientIds.length} seleccionados)
-              </label>
-              <button
-                type="button"
-                onClick={() =>
-                  setAssignClientIds(
-                    assignClientIds.length === clients.length
-                      ? []
-                      : clients.map((c) => c.uid)
-                  )
-                }
-                className="text-xs font-semibold text-brand-accent hover:underline"
-              >
-                {assignClientIds.length === clients.length
-                  ? "Quitar todos"
-                  : "Seleccionar todos"}
-              </button>
-            </div>
-            <div className="max-h-64 overflow-y-auto rounded-xl border border-border divide-y divide-border">
-              {clients.map((c) => {
-                const checked = assignClientIds.includes(c.uid);
-                return (
-                  <label
-                    key={c.uid}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-secondary/20"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ClientAvatar client={c} size="xs" />
-                      <span className="text-xs font-semibold truncate">
-                        {c.firstName} {c.lastName}
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setAssignClientIds((prev) =>
-                          checked
-                            ? prev.filter((id) => id !== c.uid)
-                            : [...prev, c.uid]
-                        )
-                      }
-                    />
-                  </label>
-                );
-              })}
-            </div>
-          </div>
         </div>
-      </FormDrawer>
-    </AppShell>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between gap-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex items-center gap-2.5 text-left min-w-0 flex-1"
+      >
+        <span
+          className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+            todo.completed
+              ? "bg-brand-accent border-brand-accent text-black"
+              : "border-border"
+          }`}
+        >
+          {todo.completed && <Check className="h-3 w-3" />}
+        </span>
+        <span
+          className={`text-xs truncate ${
+            todo.completed
+              ? "line-through text-muted-foreground"
+              : "text-foreground"
+          }`}
+        >
+          {todo.text}
+        </span>
+      </button>
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={onStartEdit}
+          title="Editar pendiente"
+          className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground"
+        >
+          <Edit3 className="h-3 w-3" />
+        </button>
+        <button
+          type="button"
+          onClick={onDelete}
+          title="Eliminar pendiente"
+          className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-destructive"
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </div>
+    </div>
   );
 }

@@ -15,16 +15,28 @@ const createTodoSchema = z.object({
     .trim()
     .min(1, "Escribí una tarea pendiente.")
     .max(240, "Máximo 240 caracteres."),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
 });
 
 const patchTodoSchema = z.object({
   id: z.string().trim().min(1).max(128),
-  completed: z.boolean(),
+  completed: z.boolean().optional(),
+  text: z.string().trim().min(1).max(240).optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
 });
 
 export interface CoachTodoItem {
   id: string;
   text: string;
+  date: string | null;
   completed: boolean;
   completedAt: string | null;
   createdAt: string;
@@ -70,6 +82,7 @@ export async function GET(request: Request) {
       items.push({
         id: d.id,
         text,
+        date: typeof data.date === "string" ? data.date : null,
         completed,
         completedAt,
         createdAt: String(data.createdAt || ""),
@@ -125,6 +138,7 @@ export async function POST(request: Request) {
     const item: CoachTodoItem = {
       id: ref.id,
       text: parsed.data.text,
+      date: parsed.data.date ?? null,
       completed: false,
       completedAt: null,
       createdAt: new Date().toISOString(),
@@ -155,8 +169,25 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const { id, completed } = parsed.data;
-    const completedAt = completed ? new Date().toISOString() : null;
+    const { id, completed, text, date } = parsed.data;
+    const updates: Record<string, unknown> = {};
+    if (typeof completed === "boolean") {
+      updates.completed = completed;
+      updates.completedAt = completed ? new Date().toISOString() : null;
+    }
+    if (typeof text === "string") {
+      updates.text = text;
+    }
+    if (date !== undefined) {
+      updates.date = date;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json(
+        { error: "No hay cambios para guardar." },
+        { status: 400 }
+      );
+    }
 
     const db = getAdminDb();
     await db
@@ -164,9 +195,9 @@ export async function PATCH(request: Request) {
       .doc(auth.uid)
       .collection("coachTodos")
       .doc(id)
-      .update({ completed, completedAt });
+      .update(updates);
 
-    return NextResponse.json({ id, completed, completedAt });
+    return NextResponse.json({ id, ...updates });
   } catch (error) {
     return handleApiError(error);
   }
