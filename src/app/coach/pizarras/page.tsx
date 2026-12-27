@@ -13,7 +13,10 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
+import { BackButton } from "@/components/ui/BackButton";
 import { Button } from "@/components/ui/button";
+import { ExerciseGridSkeleton } from "@/components/ui/Skeletons";
+import { useToast } from "@/components/ui/ToastProvider";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import {
   buildNextStepFromArrows,
@@ -25,6 +28,7 @@ import {
 
 export default function CoachTacticalBoardsPage() {
   const { profile } = useAuth();
+  const toast = useToast();
   const [boards, setBoards] = useState<TacticalBoardDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
@@ -41,7 +45,6 @@ export default function CoachTacticalBoardsPage() {
   ]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const triggerReload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -83,7 +86,6 @@ export default function CoachTacticalBoardsPage() {
     setPitchType("full");
     setSteps([createInitialTacticalStep(1)]);
     setActiveStepIndex(0);
-    setNotice(null);
     setIsEditing(true);
   }
 
@@ -94,7 +96,6 @@ export default function CoachTacticalBoardsPage() {
     setPitchType(board.pitchType);
     setSteps(board.steps.length > 0 ? board.steps : [createInitialTacticalStep(1)]);
     setActiveStepIndex(0);
-    setNotice(null);
     setIsEditing(true);
   }
 
@@ -152,8 +153,10 @@ export default function CoachTacticalBoardsPage() {
       const cleanPayload = JSON.parse(JSON.stringify(payload)) as TacticalBoardDoc;
       await setDoc(ref, cleanPayload);
       setEditingBoardId(ref.id);
-      setNotice("Pizarra táctica guardada.");
+      toast.success("Pizarra táctica guardada.");
       triggerReload();
+    } catch {
+      toast.error("No se pudo guardar la pizarra táctica.");
     } finally {
       setSaving(false);
     }
@@ -164,6 +167,7 @@ export default function CoachTacticalBoardsPage() {
     if (editingBoardId === boardId) {
       setIsEditing(false);
     }
+    toast.info("Pizarra eliminada.");
     triggerReload();
   }
 
@@ -173,18 +177,23 @@ export default function CoachTacticalBoardsPage() {
     <AppShell allowedRoles={["master", "coach"]}>
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Cancha completa / media · Diapositivas y animación
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
+          <div className="space-y-2">
+            {(isEditing || freeMode) && (
+              <BackButton
+                label="Volver a pizarras"
+                onClick={() => {
+                  setIsEditing(false);
+                  setFreeMode(false);
+                }}
+              />
+            )}
+            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
               PIZARRAS TÁCTICAS
             </h1>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {!isEditing && !freeMode && (
+          {!isEditing && !freeMode && (
+            <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 onClick={() => {
@@ -200,21 +209,14 @@ export default function CoachTacticalBoardsPage() {
               >
                 Pizarra libre (en cancha)
               </Button>
-            )}
-            <Button
-              onClick={() => {
-                if (isEditing || freeMode) {
-                  setIsEditing(false);
-                  setFreeMode(false);
-                } else {
-                  startNewBoard();
-                }
-              }}
-              className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
-            >
-              {isEditing || freeMode ? "Volver a galería" : "+ Nueva pizarra"}
-            </Button>
-          </div>
+              <Button
+                onClick={startNewBoard}
+                className="rounded-full font-bold uppercase tracking-wider px-5 h-10"
+              >
+                + Nueva pizarra
+              </Button>
+            </div>
+          )}
         </div>
 
         {freeMode ? (
@@ -399,9 +401,6 @@ export default function CoachTacticalBoardsPage() {
                 </div>
 
                 <div className="pt-3 border-t border-border space-y-2">
-                  {notice && (
-                    <p className="text-xs text-brand-accent">{notice}</p>
-                  )}
                   <Button
                     type="submit"
                     disabled={saving}
@@ -414,9 +413,7 @@ export default function CoachTacticalBoardsPage() {
             </div>
           </form>
         ) : loading ? (
-          <div className="rounded-2xl border border-border bg-card p-10 text-center text-xs uppercase tracking-widest text-muted-foreground">
-            Cargando pizarras...
-          </div>
+          <ExerciseGridSkeleton count={3} />
         ) : boards.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-10 text-center space-y-3">
             <p className="text-sm text-muted-foreground">
