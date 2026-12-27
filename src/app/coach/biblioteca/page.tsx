@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { Play } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -17,7 +17,11 @@ import {
   FormSection,
   SegmentedControl,
 } from "@/components/ui/FormDrawer";
-import { ExerciseGridSkeleton } from "@/components/ui/Skeletons";
+import {
+  ExerciseGridSkeleton,
+  ListCardSkeleton,
+} from "@/components/ui/Skeletons";
+import { useToast } from "@/components/ui/ToastProvider";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import {
   extractYouTubeVideoId,
@@ -48,23 +52,24 @@ interface SearchResponse {
 
 export default function CoachExerciseLibraryPage() {
   const { profile, getIdToken } = useAuth();
+  const toast = useToast();
   const isMaster = profile?.role === "master";
 
   const [items, setItems] = useState<ExerciseDoc[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [pageLimit, setPageLimit] = useState(9);
+  const [pageLimit, setPageLimit] = useState(6);
 
   useEffect(() => {
     function computeLimit() {
       const h = window.innerHeight;
       const w = window.innerWidth;
       if (viewMode === "list") {
-        setPageLimit(Math.max(4, Math.min(10, Math.floor((h - 270) / 74))));
+        setPageLimit(Math.max(4, Math.min(8, Math.floor((h - 270) / 74))));
       } else {
         const cols = w >= 1280 ? 3 : w >= 768 ? 2 : 1;
-        const rows = h >= 850 ? 3 : 2;
+        const rows = cols === 1 ? 4 : 2;
         setPageLimit(cols * rows);
       }
     }
@@ -72,10 +77,10 @@ export default function CoachExerciseLibraryPage() {
     window.addEventListener("resize", computeLimit);
     return () => window.removeEventListener("resize", computeLimit);
   }, [viewMode]);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [externalConfigured, setExternalConfigured] = useState(false);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   // Filters
@@ -230,8 +235,22 @@ export default function CoachExerciseLibraryPage() {
         return null;
       }
     },
-    [profile, getIdToken, scopeFilter, page, q, muscle, equipment, metricType]
+    [profile, getIdToken, scopeFilter, page, pageLimit, q, muscle, equipment, metricType]
   );
+
+  function goToPage(nextPage: number) {
+    if (nextPage === page) return;
+    setLoading(true);
+    setPage(nextPage);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function applyFilterChange(updater: () => void) {
+    setLoading(true);
+    setPage(1);
+    updater();
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "auto" });
+  }
 
   useEffect(() => {
     if (!profile) return;
@@ -245,7 +264,7 @@ export default function CoachExerciseLibraryPage() {
           setTotalPages(data.totalPages);
           setExternalConfigured(data.externalApiConfigured);
           if (data.newlyImportedCount > 0) {
-            setImportNotice(
+            toast.success(
               `Se incorporaron ${data.newlyImportedCount} ejercicios nuevos al catálogo global.`
             );
           }
@@ -258,20 +277,23 @@ export default function CoachExerciseLibraryPage() {
     return () => {
       cancelled = true;
     };
-  }, [profile, executeSearch, reloadTick]);
+  }, [profile, executeSearch, reloadTick, toast]);
 
   async function handleExpandFromApi() {
-    setImportNotice(null);
     const data = await executeSearch(true);
     if (data) {
       setItems(data.items);
       setTotal(data.total);
       setTotalPages(data.totalPages);
-      setImportNotice(
-        data.newlyImportedCount > 0
-          ? `Se importaron ${data.newlyImportedCount} ejercicios nuevos (sin máquinas ni poleas).`
-          : "No se encontraron ejercicios nuevos en la API externa para este filtro."
-      );
+      if (data.newlyImportedCount > 0) {
+        toast.success(
+          `Se importaron ${data.newlyImportedCount} ejercicios nuevos (sin máquinas ni poleas).`
+        );
+      } else {
+        toast.info(
+          "No se encontraron ejercicios nuevos en la API externa para este filtro."
+        );
+      }
     }
   }
 
@@ -400,7 +422,7 @@ export default function CoachExerciseLibraryPage() {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
-      setImportNotice(
+      toast.success(
         `Clonaste "${ex.name}" a tu biblioteca personal para personalizarlo.`
       );
       triggerReload();
@@ -427,18 +449,12 @@ export default function CoachExerciseLibraryPage() {
 
   return (
     <AppShell allowedRoles={["master", "coach"]}>
-      <div className="space-y-6">
+      <div className="flex flex-col gap-4 lg:h-[calc(100dvh-4rem)]">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-accent" />
-              Pesos libres, bandas, movilidad y deporte · {total} ejercicios
-            </div>
-            <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight mt-1">
-              BIBLIOTECA DE EJERCICIOS
-            </h1>
-          </div>
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
+            BIBLIOTECA DE EJERCICIOS
+          </h1>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-full border border-border bg-card p-1">
@@ -482,19 +498,6 @@ export default function CoachExerciseLibraryPage() {
             </Button>
           </div>
         </div>
-
-        {importNotice && (
-          <div className="flex items-center justify-between border-l-2 border-brand-accent bg-card px-4 py-3 text-xs">
-            <span>{importNotice}</span>
-            <button
-              type="button"
-              onClick={() => setImportNotice(null)}
-              className="text-muted-foreground hover:text-foreground ml-4"
-            >
-              Cerrar
-            </button>
-          </div>
-        )}
 
         {/* Create / Edit Exercise Slide-Over Drawer */}
         <FormDrawer
@@ -793,13 +796,13 @@ export default function CoachExerciseLibraryPage() {
         </FormDrawer>
 
         {/* Filter Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+        <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <input
             type="search"
             value={q}
             onChange={(e) => {
-              setPage(1);
-              setQ(e.target.value);
+              const val = e.target.value;
+              applyFilterChange(() => setQ(val));
             }}
             placeholder="Buscar por nombre o alias..."
             className="rounded-xl border border-input bg-card px-3 py-2 text-sm"
@@ -807,8 +810,8 @@ export default function CoachExerciseLibraryPage() {
           <select
             value={muscle}
             onChange={(e) => {
-              setPage(1);
-              setMuscle(e.target.value as MuscleGroup | "");
+              const val = e.target.value as MuscleGroup | "";
+              applyFilterChange(() => setMuscle(val));
             }}
             className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
           >
@@ -822,8 +825,8 @@ export default function CoachExerciseLibraryPage() {
           <select
             value={equipment}
             onChange={(e) => {
-              setPage(1);
-              setEquipment(e.target.value as EquipmentType | "");
+              const val = e.target.value as EquipmentType | "";
+              applyFilterChange(() => setEquipment(val));
             }}
             className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
           >
@@ -837,8 +840,8 @@ export default function CoachExerciseLibraryPage() {
           <select
             value={metricType}
             onChange={(e) => {
-              setPage(1);
-              setMetricType(e.target.value as ExerciseMetricType | "");
+              const val = e.target.value as ExerciseMetricType | "";
+              applyFilterChange(() => setMetricType(val));
             }}
             className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
           >
@@ -852,8 +855,8 @@ export default function CoachExerciseLibraryPage() {
           <select
             value={scopeFilter}
             onChange={(e) => {
-              setPage(1);
-              setScopeFilter(e.target.value as "all" | "global" | "personal");
+              const val = e.target.value as "all" | "global" | "personal";
+              applyFilterChange(() => setScopeFilter(val));
             }}
             className="rounded-xl border border-input bg-card px-3 py-2 text-xs"
           >
@@ -863,9 +866,20 @@ export default function CoachExerciseLibraryPage() {
           </select>
         </div>
 
+        {/* Scrollable Content Region (keeps header, filters & pagination fixed) */}
+        <div
+          ref={scrollContainerRef}
+          className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1"
+        >
         {/* Visual Card Grid with inline previews */}
         {loading ? (
-          <ExerciseGridSkeleton count={6} />
+          viewMode === "list" ? (
+            <div className="rounded-2xl border border-border bg-card overflow-hidden">
+              <ListCardSkeleton rows={pageLimit} />
+            </div>
+          ) : (
+            <ExerciseGridSkeleton count={pageLimit} />
+          )
         ) : items.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-10 text-center space-y-2">
             <p className="text-sm text-muted-foreground">
@@ -978,7 +992,7 @@ export default function CoachExerciseLibraryPage() {
                   <button
                     type="button"
                     onClick={() => setPreviewExercise(ex)}
-                    className="group relative aspect-video w-full bg-secondary/40 overflow-hidden text-left border-b border-border"
+                    className="group relative aspect-[16/8.2] w-full bg-secondary/40 overflow-hidden text-left border-b border-border"
                   >
                     {thumbUrl ? (
                       <>
@@ -1003,7 +1017,7 @@ export default function CoachExerciseLibraryPage() {
                   </button>
 
                   {/* Card Metadata & Actions */}
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                  <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-muted-foreground">
                         <span
@@ -1021,11 +1035,11 @@ export default function CoachExerciseLibraryPage() {
                         </span>
                       </div>
 
-                      <h2 className="text-sm font-bold leading-snug line-clamp-2">
+                      <h2 className="text-sm font-bold leading-snug line-clamp-1">
                         {ex.name}
                       </h2>
 
-                      <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-muted-foreground line-clamp-1 leading-relaxed">
                         {ex.technicalCues || ex.instructions}
                       </p>
 
@@ -1084,10 +1098,11 @@ export default function CoachExerciseLibraryPage() {
             })}
           </div>
         )}
+        </div>
 
         {/* Pagination Bar */}
         {totalPages > 1 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-border text-xs text-muted-foreground">
+          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-border text-xs text-muted-foreground">
             <span className="tabular-metrics">
               Mostrando página {page} de {totalPages} · {total} ejercicios en
               total
@@ -1096,8 +1111,8 @@ export default function CoachExerciseLibraryPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1 || loading}
+                onClick={() => goToPage(Math.max(1, page - 1))}
               >
                 Anterior
               </Button>
@@ -1108,7 +1123,8 @@ export default function CoachExerciseLibraryPage() {
                     key={pNum}
                     variant={pNum === page ? "default" : "outline"}
                     size="sm"
-                    onClick={() => setPage(pNum)}
+                    disabled={loading}
+                    onClick={() => goToPage(pNum)}
                     className="w-8 px-0 tabular-metrics"
                   >
                     {pNum}
@@ -1117,8 +1133,8 @@ export default function CoachExerciseLibraryPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page >= totalPages || loading}
+                onClick={() => goToPage(Math.min(totalPages, page + 1))}
               >
                 Siguiente
               </Button>
