@@ -906,19 +906,34 @@ function CoachClientPlannerContent() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-4">
           <div className="space-y-2.5">
             <BackButton label="Volver a alumnos" href="/coach/alumnos" />
-            <div>
-              <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">
-                {client ? `${client.firstName} ${client.lastName}` : "ALUMNO"}
-              </h1>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {client?.email}
-                {client?.clientProfile?.goal
-                  ? ` · Objetivo: ${client.clientProfile.goal}`
-                  : ""}
-                {isReadOnly
-                  ? ` · Alumno de ${ownerCoachName || "otro entrenador"} (Solo lectura)`
-                  : ""}
-              </p>
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-full bg-primary/15 border border-primary/30 text-primary flex items-center justify-center font-display font-bold text-base uppercase shrink-0 overflow-hidden">
+                {client?.photoUrl ? (
+                  <img
+                    src={client.photoUrl}
+                    alt={`${client.firstName} ${client.lastName}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : client ? (
+                  `${client.firstName?.[0] ?? ""}${client.lastName?.[0] ?? ""}`
+                ) : (
+                  "AL"
+                )}
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight truncate">
+                  {client ? `${client.firstName} ${client.lastName}` : "ALUMNO"}
+                </h1>
+                <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                  {client?.email}
+                  {client?.clientProfile?.goal
+                    ? ` · Objetivo: ${client.clientProfile.goal}`
+                    : ""}
+                  {isReadOnly
+                    ? ` · Alumno de ${ownerCoachName || "otro entrenador"} (Solo lectura)`
+                    : ""}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1933,7 +1948,7 @@ function CoachClientPlannerContent() {
                     <select
                       value={activeExercisePr?.name ?? ""}
                       onChange={(e) => setSelectedExerciseName(e.target.value)}
-                      className="rounded-xl border border-input bg-secondary px-3 py-1.5 text-xs"
+                      className="w-full sm:w-auto sm:max-w-[260px] min-w-0 max-w-full truncate rounded-xl border border-input bg-secondary px-3 py-2 text-xs"
                     >
                       {progressStats.prList.map((pr) => (
                         <option key={pr.name} value={pr.name}>
