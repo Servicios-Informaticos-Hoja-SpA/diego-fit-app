@@ -21,6 +21,7 @@ import {
   getWeekDays,
   getWeekStartMonday,
 } from "@/lib/date/santiago";
+import { copyToClipboard } from "@/lib/clipboard";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import type { ScheduledSessionDoc } from "@/types/routine";
 import type { PaginatedUsersResponse, PaymentPlanType, UserDoc } from "@/types/user";
@@ -430,12 +431,17 @@ export default function CoachClientsPage() {
         ? `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, aquí tienes tus datos de acceso:\n\nPortal: ${loginUrl}\nEmail: ${createdCreds.email}\nClave temporal: ${createdCreds.temporaryPassword}\n\nAl ingresar te va a pedir crear tu contraseña personal.`
         : `Hola${createdCreds.fullName ? ` ${createdCreds.fullName}` : ""}, usa este enlace para definir tu contraseña:\n${createdCreds.resetLink}`;
 
-    try {
-      await navigator.clipboard.writeText(text);
+    const copied = await copyToClipboard(text);
+    if (copied) {
       setCopiedKey(kind);
+      toast.success(
+        kind === "pass"
+          ? "Clave copiada al portapapeles."
+          : "Mensaje copiado listo para WhatsApp."
+      );
       window.setTimeout(() => setCopiedKey(null), 2500);
-    } catch {
-      // Fallback: user can still select-all
+    } else {
+      toast.error("No se pudo copiar automáticamente. Selecciónala manualmente.");
     }
   }
 

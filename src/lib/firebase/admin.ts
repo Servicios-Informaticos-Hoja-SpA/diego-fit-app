@@ -5,6 +5,7 @@ import {
   initializeFirestore,
   type Firestore,
 } from "firebase-admin/firestore";
+import { getStorage, type Storage } from "firebase-admin/storage";
 
 function cleanEnvValue(val: string | undefined): string {
   if (!val) return "";
@@ -64,11 +65,18 @@ export function getAdminApp(): App {
 
   return initializeApp({
     credential: cert(getAdminCredentials()),
+    storageBucket:
+      cleanEnvValue(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET) ||
+      undefined,
   });
 }
 
 export function getAdminAuth(): Auth {
   return getAuth(getAdminApp());
+}
+
+export function getAdminStorage(): Storage {
+  return getStorage(getAdminApp());
 }
 
 let cachedAdminDb: Firestore | null = null;

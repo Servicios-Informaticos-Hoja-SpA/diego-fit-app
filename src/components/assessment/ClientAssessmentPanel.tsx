@@ -152,7 +152,11 @@ export function ClientAssessmentPanel({
   function openNewDrawer() {
     setRepeatBase(null);
     setDate(getSantiagoTodayIso());
-    setLabel(assessments.length === 0 ? "Evaluación Inicial" : "");
+    setLabel(
+      assessments.length === 0
+        ? "Evaluación Inicial"
+        : `Evaluación #${assessments.length + 1}`
+    );
     setWeightKg("");
     setHeightCm("");
     setBodyFatPct("");
@@ -263,7 +267,11 @@ export function ClientAssessmentPanel({
         },
         body: JSON.stringify({
           date,
-          label: label.trim() || "Evaluación Inicial",
+          label:
+            label.trim() ||
+            (assessments.length === 0
+              ? "Evaluación Inicial"
+              : `Evaluación #${assessments.length + 1}`),
           anthropometry: {
             weightKg: toNumOrNull(weightKg),
             heightCm: toNumOrNull(heightCm),
@@ -419,25 +427,12 @@ export function ClientAssessmentPanel({
             Evaluación física y pruebas específicas
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Medidas corporales y pruebas libres. Repetilas en el tiempo para
-            comparar la evolución.
+            Crea tantas evaluaciones como necesites y repítelas en el tiempo sin
+            sobrescribir las anteriores.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {assessments.length > 1 && (
-            <select
-              value={activeAssessment?.id ?? ""}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="rounded-xl border border-input bg-secondary px-3 py-2 text-xs font-medium"
-            >
-              {assessments.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} · {a.date}
-                </option>
-              ))}
-            </select>
-          )}
           {assessments.length > 0 && (
             <>
               <Button
@@ -516,6 +511,84 @@ export function ClientAssessmentPanel({
         </div>
       ) : (
         <div className="space-y-5">
+          {/* Visible List of All Saved Evaluations (Never Overwritten — Pick Any to View or Re-evaluate) */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+              Evaluaciones guardadas ({assessments.length})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {assessments.map((item) => {
+                const isSelected = activeAssessment.id === item.id;
+                const testsCount =
+                  (item.benchmarks?.length ?? 0) +
+                  (item.mobilityRom?.length ?? 0);
+                const measuresCount = Object.values(
+                  item.anthropometry ?? {}
+                ).filter((v) => v !== null && v !== undefined).length;
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedId(item.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedId(item.id);
+                      }
+                    }}
+                    className={`rounded-2xl border p-3.5 cursor-pointer transition-colors flex flex-col justify-between gap-2.5 ${
+                      isSelected
+                        ? "border-brand-accent bg-brand-accent/10"
+                        : "border-border bg-card hover:border-foreground/30"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold truncate">
+                          {item.label}
+                        </span>
+                        <span className="text-[11px] font-semibold text-muted-foreground tabular-metrics shrink-0">
+                          {item.date}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5 tabular-metrics">
+                        {measuresCount} medida(s) · {testsCount} prueba(s)
+                      </div>
+                    </div>
+
+                    {!isReadOnly && (
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRepeatAssessment(item);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-accent hover:underline"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Re-evaluar esta
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteAssessment(item.id);
+                          }}
+                          aria-label={`Eliminar ${item.label}`}
+                          className="text-muted-foreground hover:text-destructive p-1 rounded"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Active Assessment Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div>

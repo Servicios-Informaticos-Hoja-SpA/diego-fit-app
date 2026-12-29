@@ -34,6 +34,7 @@ import {
   buildBaseSlugCandidate,
   sanitizeLoginSlugInput,
 } from "@/lib/branding/slug";
+import { copyToClipboard } from "@/lib/clipboard";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import { DEFAULT_ACCENT_HEX } from "@/lib/theme/color-engine";
 import {
@@ -653,13 +654,14 @@ export default function MasterCoachesPage() {
           ? `Hola ${passwordModalCoach.firstName}, te generé una nueva clave temporal para tu cuenta de entrenador:\nPortal: ${fullUrl}\nCorreo: ${passwordModalCoach.email}\nClave temporal: ${value}\nAl ingresar te pedirá cambiarla.`
           : `Hola ${passwordModalCoach.firstName}, usa este enlace para restablecer la contraseña de tu cuenta de entrenador (${passwordModalCoach.email}):\n${value}`;
 
-    try {
-      await navigator.clipboard.writeText(text);
+    const copied = await copyToClipboard(text);
+    if (copied) {
       setCopiedCredsKey(kind);
       toast.success(
         kind === "value" ? "Copiado al portapapeles." : "Mensaje listo para enviar."
       );
-    } catch {
+      window.setTimeout(() => setCopiedCredsKey(null), 2500);
+    } else {
       toast.error("No se pudo copiar al portapapeles.");
     }
   }

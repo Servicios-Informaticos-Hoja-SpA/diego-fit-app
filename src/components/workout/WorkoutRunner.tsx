@@ -30,6 +30,8 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import {
   BrandMediaPlaceholder,
+  extractInstagramEmbedUrl,
+  isDirectVideoUrl,
   YouTubeFacade,
 } from "@/components/media/YouTubeFacade";
 import { TacticalBoardCanvas } from "@/components/tactical/TacticalBoardCanvas";
@@ -1040,12 +1042,26 @@ export function WorkoutRunner({ sessionId, mode }: WorkoutRunnerProps) {
                               {it.itemType === "exercise" && (
                                 <div className="w-14 aspect-video rounded-lg overflow-hidden border border-border bg-secondary shrink-0">
                                   {thumb ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                      src={thumb}
-                                      alt={it.exerciseNameSnapshot}
-                                      className="h-full w-full object-cover"
-                                    />
+                                    extractInstagramEmbedUrl(thumb) ? (
+                                      <div className="h-full w-full flex items-center justify-center bg-gradient-to-br from-fuchsia-600/30 via-rose-500/25 to-amber-400/25 text-foreground">
+                                        <Play className="h-3.5 w-3.5 fill-current" />
+                                      </div>
+                                    ) : isDirectVideoUrl(thumb) ? (
+                                      <video
+                                        src={thumb}
+                                        muted
+                                        playsInline
+                                        preload="metadata"
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img
+                                        src={thumb}
+                                        alt={it.exerciseNameSnapshot}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    )
                                   ) : (
                                     <BrandMediaPlaceholder compact />
                                   )}

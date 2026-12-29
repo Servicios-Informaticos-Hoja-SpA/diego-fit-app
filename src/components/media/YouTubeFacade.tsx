@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Play } from "lucide-react";
+import { ExternalLink, Play } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import {
@@ -9,6 +9,61 @@ import {
   getYouTubeThumbnailUrl,
 } from "@/lib/media/youtube";
 import { cn } from "@/lib/utils";
+
+/**
+ * Detects whether a media URL points to a direct video file (uploaded MP4/MOV/WebM
+ * in Firebase Storage or external direct video link).
+ */
+export function isDirectVideoUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  if (lower.startsWith("data:video/")) return true;
+  if (lower.includes("exercise-videos")) return true;
+  const clean = lower.split("?")[0].split("#")[0];
+  return (
+    clean.endsWith(".mp4") ||
+    clean.endsWith(".webm") ||
+    clean.endsWith(".mov") ||
+    clean.endsWith(".m4v") ||
+    clean.endsWith(".ogg")
+  );
+}
+
+/**
+ * Extracts an official embeddable Instagram Reel/Post/TV URL when given a public
+ * instagram.com link (e.g. https://www.instagram.com/reel/ABC12345/).
+ */
+export function extractInstagramEmbedUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const match = trimmed.match(
+    /^https?:\/\/(?:www\.)?instagram\.com\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i
+  );
+  if (!match) return null;
+  const kind = match[1].toLowerCase() === "reels" ? "reel" : match[1].toLowerCase();
+  const shortcode = match[2];
+  let slideParam = "";
+  try {
+    const parsed = new URL(trimmed);
+    const imgIdx = parsed.searchParams.get("img_index");
+    if (imgIdx && /^\d+$/.test(imgIdx)) {
+      slideParam = `?img_index=${imgIdx}`;
+    }
+  } catch {
+    // Ignore malformed query string
+  }
+  return `https://www.instagram.com/${kind}/${shortcode}/embed/${slideParam}`;
+}
+
+function getInstagramSlideIndex(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const idx = new URL(url.trim()).searchParams.get("img_index");
+    return idx && /^\d+$/.test(idx) ? idx : null;
+  } catch {
+    return null;
+  }
+}
 
 interface BrandMediaPlaceholderProps {
   compact?: boolean;
@@ -116,6 +171,67 @@ export function YouTubeFacade({
       (autoPlayWhenVisible && inView && tabVisible && !shouldRespectDataSaver()));
 
   if (!videoId) {
+    const igEmbedUrl = extractInstagramEmbedUrl(fallbackMediaUrl);
+    if (igEmbedUrl && fallbackMediaUrl) {
+      const slideIdx = getInstagramSlideIndex(fallbackMediaUrl);
+      return (
+        <div
+          className={cn(
+            "relative w-full overflow-hidden rounded-xl border border-border bg-black",
+            "min-h-[340px] sm:min-h-[400px]",
+            className
+          )}
+        >
+          <iframe
+            src={igEmbedUrl}
+            title={title}
+            allow="autoplay; encrypted-media; picture-in-picture"
+            allowFullScreen
+            className="h-full min-h-[340px] sm:min-h-[400px] w-full border-0 bg-black"
+          />
+          <div className="absolute top-2 right-2 flex items-center gap-1.5">
+            {slideIdx && (
+              <span className="rounded-full bg-brand-accent text-brand-accent-fg px-2 py-0.5 text-[10px] font-black">
+                Video #{slideIdx}
+              </span>
+            )}
+            <a
+              href={fallbackMediaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-full bg-black/75 border border-white/15 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-black transition-colors"
+            >
+              Instagram
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        </div>
+      );
+    }
+
+    if (fallbackMediaUrl && isDirectVideoUrl(fallbackMediaUrl) && !imgFailed) {
+      return (
+        <div
+          className={cn(
+            "relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black",
+            className
+          )}
+        >
+          <video
+            src={fallbackMediaUrl}
+            controls
+            playsInline
+            muted
+            loop
+            autoPlay={autoPlayWhenVisible}
+            preload="metadata"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        </div>
+      );
+    }
+
     if (fallbackMediaUrl && !imgFailed) {
       return (
         <div

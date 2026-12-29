@@ -13,6 +13,7 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from "firebase/firestore";
+import { getStorage, type FirebaseStorage } from "firebase/storage";
 
 const firebaseConfig: FirebaseOptions = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -26,6 +27,7 @@ const firebaseConfig: FirebaseOptions = {
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
+let cachedStorage: FirebaseStorage | null = null;
 
 export function getFirebaseApp(): FirebaseApp {
   if (cachedApp) {
@@ -68,4 +70,11 @@ export function getFirebaseDb(): Firestore {
 
   cachedDb = getFirestore(app);
   return cachedDb;
+}
+
+export function getFirebaseStorage(): FirebaseStorage {
+  if (!cachedStorage) {
+    cachedStorage = getStorage(getFirebaseApp());
+  }
+  return cachedStorage;
 }

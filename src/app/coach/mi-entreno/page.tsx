@@ -73,8 +73,51 @@ export default function CoachPersonalTrainingPage() {
   const [activeTab, setActiveTab] = useState<"week" | "history" | "progress">(
     "week"
   );
+  const [calendarView, setCalendarView] = useState<"week" | "month">("week");
   const [weekCursor, setWeekCursor] = useState(currentWeekStart);
+  const [monthCursor, setMonthCursor] = useState(() => {
+    const [y, m] = todayIso.split("-").map(Number);
+    return { year: y, month: m - 1 };
+  });
   const [selectedDate, setSelectedDate] = useState(todayIso);
+
+  const monthLabel = useMemo(() => {
+    const dt = new Date(Date.UTC(monthCursor.year, monthCursor.month, 1));
+    return new Intl.DateTimeFormat("es-CL", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(dt);
+  }, [monthCursor]);
+
+  const monthCells = useMemo(() => {
+    const first = new Date(Date.UTC(monthCursor.year, monthCursor.month, 1));
+    const daysInMonth = new Date(
+      Date.UTC(monthCursor.year, monthCursor.month + 1, 0)
+    ).getUTCDate();
+    const firstDow = first.getUTCDay(); // 0=Sun..6=Sat
+    const leadingBlanks = firstDow === 0 ? 6 : firstDow - 1;
+    const cells: Array<{ dateIso: string | null; dayNum: number | null }> = [];
+    for (let i = 0; i < leadingBlanks; i++) {
+      cells.push({ dateIso: null, dayNum: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const mm = String(monthCursor.month + 1).padStart(2, "0");
+      const dd = String(d).padStart(2, "0");
+      cells.push({
+        dateIso: `${monthCursor.year}-${mm}-${dd}`,
+        dayNum: d,
+      });
+    }
+    return cells;
+  }, [monthCursor]);
+
+  function shiftMonth(delta: number) {
+    setMonthCursor((prev) => {
+      const dt = new Date(Date.UTC(prev.year, prev.month + delta, 1));
+      return { year: dt.getUTCFullYear(), month: dt.getUTCMonth() };
+    });
+  }
 
   const [sessions, setSessions] = useState<ScheduledSessionDoc[]>([]);
   const [logs, setLogs] = useState<WorkoutLogDoc[]>([]);
@@ -421,18 +464,51 @@ export default function CoachPersonalTrainingPage() {
           <TodaySkeleton />
         ) : activeTab === "week" ? (
           <div className="space-y-5">
-            {/* Week Navigation + Mon-Sun Strip */}
+            {/* Week / Month Calendar Navigation */}
             <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                  Semana · {formatWeekRangeLabel(weekCursor)}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-full border border-border bg-secondary/40 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setCalendarView("week")}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                        calendarView === "week"
+                          ? "bg-brand-accent text-black"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Semana
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarView("month")}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                        calendarView === "month"
+                          ? "bg-brand-accent text-black"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Mes
+                    </button>
+                  </div>
+                  <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground capitalize">
+                    {calendarView === "week"
+                      ? formatWeekRangeLabel(weekCursor)
+                      : monthLabel}
+                  </span>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => setWeekCursor((w) => shiftWeek(w, -1))}
+                    onClick={() =>
+                      calendarView === "week"
+                        ? setWeekCursor((w) => shiftWeek(w, -1))
+                        : shiftMonth(-1)
+                    }
                     className="h-7 px-2"
+                    aria-label="Anterior"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </Button>
@@ -441,6 +517,8 @@ export default function CoachPersonalTrainingPage() {
                     variant="outline"
                     onClick={() => {
                       setWeekCursor(currentWeekStart);
+                      const [y, m] = todayIso.split("-").map(Number);
+                      setMonthCursor({ year: y, month: m - 1 });
                       setSelectedDate(todayIso);
                     }}
                     className="h-7 px-2.5 text-xs"
@@ -450,54 +528,194 @@ export default function CoachPersonalTrainingPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => setWeekCursor((w) => shiftWeek(w, 1))}
+                    onClick={() =>
+                      calendarView === "week"
+                        ? setWeekCursor((w) => shiftWeek(w, 1))
+                        : shiftMonth(1)
+                    }
                     className="h-7 px-2"
+                    aria-label="Siguiente"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5">
-                {weekDays.map((day) => {
-                  const dSess = sessions.filter(
-                    (s) => s.date === day.dateIso && s.type !== "rest"
-                  );
-                  const allDone =
-                    dSess.length > 0 &&
-                    dSess.every((s) => s.status === "completed");
-                  const isSel = selectedDate === day.dateIso;
-                  return (
-                    <button
-                      key={day.dateIso}
-                      type="button"
-                      onClick={() => setSelectedDate(day.dateIso)}
-                      className={`rounded-xl border p-2 flex flex-col items-center gap-1 transition-all ${
-                        isSel
-                          ? "border-brand-accent bg-brand-accent/10"
-                          : "border-border hover:border-foreground/30"
-                      }`}
-                    >
-                      <span className="text-[10px] font-bold uppercase text-muted-foreground">
-                        {day.label}
-                      </span>
-                      <span
-                        className={`h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold tabular-metrics border ${
-                          allDone
-                            ? "bg-brand-accent text-black border-brand-accent"
-                            : day.isToday
-                            ? "border-brand-accent text-brand-accent"
-                            : dSess.length > 0
-                            ? "border-foreground/50 text-foreground"
-                            : "border-border text-muted-foreground"
+              {calendarView === "week" ? (
+                <div className="grid grid-cols-7 gap-1.5">
+                  {weekDays.map((day) => {
+                    const dSess = sessions.filter(
+                      (s) => s.date === day.dateIso && s.type !== "rest"
+                    );
+                    const allDone =
+                      dSess.length > 0 &&
+                      dSess.every((s) => s.status === "completed");
+                    const isSel = selectedDate === day.dateIso;
+                    return (
+                      <button
+                        key={day.dateIso}
+                        type="button"
+                        onClick={() => setSelectedDate(day.dateIso)}
+                        className={`rounded-xl border p-2 flex flex-col items-center gap-1 transition-all ${
+                          isSel
+                            ? "border-brand-accent bg-brand-accent/10"
+                            : "border-border hover:border-foreground/30"
                         }`}
                       >
-                        {allDone ? <Check className="h-3.5 w-3.5" /> : day.dayNumber}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span className="text-[10px] font-bold uppercase text-muted-foreground">
+                          {day.label}
+                        </span>
+                        <span
+                          className={`h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold tabular-metrics border ${
+                            allDone
+                              ? "bg-brand-accent text-black border-brand-accent"
+                              : day.isToday
+                              ? "border-brand-accent text-brand-accent"
+                              : dSess.length > 0
+                              ? "border-foreground/50 text-foreground"
+                              : "border-border text-muted-foreground"
+                          }`}
+                        >
+                          {allDone ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            day.dayNumber
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase tracking-wider text-muted-foreground pb-1 border-b border-border">
+                    {["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(
+                      (lbl) => (
+                        <div key={lbl}>{lbl}</div>
+                      )
+                    )}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+                    {monthCells.map((cell, idx) => {
+                      if (!cell.dateIso) {
+                        return (
+                          <div
+                            key={`me_empty_${idx}`}
+                            className="min-h-[52px] sm:min-h-[68px] rounded-xl bg-secondary/15"
+                          />
+                        );
+                      }
+                      const dIso = cell.dateIso;
+                      const dSess = sessions.filter((s) => s.date === dIso);
+                      const dLogs = logs.filter(
+                        (l) => l.scheduledDate === dIso
+                      );
+                      const dRuns = runs.filter((r) => r.date === dIso);
+                      const hasCompleted =
+                        dLogs.length > 0 ||
+                        dSess.some(
+                          (s) => s.type !== "rest" && s.status === "completed"
+                        );
+                      const hasScheduled = dSess.some(
+                        (s) =>
+                          s.type !== "rest" &&
+                          (s.status === "scheduled" ||
+                            s.status === "in_progress")
+                      );
+                      const hasRestOnly =
+                        dSess.length > 0 &&
+                        dSess.every((s) => s.type === "rest");
+                      const isSel = selectedDate === dIso;
+                      const isToday = dIso === todayIso;
+
+                      return (
+                        <button
+                          key={dIso}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDate(dIso);
+                            setWeekCursor(getWeekStartMonday(dIso));
+                          }}
+                          className={`min-h-[52px] sm:min-h-[68px] rounded-xl border p-1.5 flex flex-col justify-between text-left transition-colors ${
+                            isSel
+                              ? "border-brand-accent bg-brand-accent/15"
+                              : isToday
+                              ? "border-foreground/40 bg-secondary/40"
+                              : "border-border/70 bg-background/40 hover:bg-secondary/40"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 w-full">
+                            <span
+                              className={`text-xs font-bold tabular-metrics ${
+                                isSel || isToday
+                                  ? "text-foreground"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {cell.dayNum}
+                            </span>
+                            <div className="flex items-center gap-0.5">
+                              {hasCompleted && (
+                                <span
+                                  className="h-2 w-2 rounded-full bg-brand-accent"
+                                  title="Completado"
+                                />
+                              )}
+                              {hasScheduled && (
+                                <span
+                                  className="h-2 w-2 rounded-full bg-foreground/70"
+                                  title="Programado"
+                                />
+                              )}
+                              {dRuns.length > 0 && (
+                                <span
+                                  className="h-2 w-2 rounded-full bg-sky-400"
+                                  title="Corrida registrada"
+                                />
+                              )}
+                              {hasRestOnly && !hasCompleted && (
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60"
+                                  title="Descanso"
+                                />
+                              )}
+                            </div>
+                          </div>
+
+                          {dSess.length > 0 ? (
+                            <div className="hidden sm:block text-[10px] font-semibold truncate text-foreground/85 w-full">
+                              {dSess[0].title}
+                              {dSess.length > 1 ? ` +${dSess.length - 1}` : ""}
+                            </div>
+                          ) : dRuns.length > 0 ? (
+                            <div className="hidden sm:block text-[10px] font-semibold truncate text-sky-400 w-full tabular-metrics">
+                              {dRuns[0].distanceKm} km
+                            </div>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-border text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-brand-accent" />
+                      Completado
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-foreground/70" />
+                      Programado
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-sky-400" />
+                      Corrida
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />
+                      Descanso
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Day Sessions + Inline Self-Assigner */}

@@ -81,7 +81,7 @@ export const createExerciseSchema = z.object({
   youtubeUrl: z.string().trim().max(500).nullable().optional(),
   youtubeStartSec: z.number().int().min(0).max(36000).nullable().optional(),
   youtubeEndSec: z.number().int().min(0).max(36000).nullable().optional(),
-  fallbackMediaUrl: z.string().trim().max(500).nullable().optional(),
+  fallbackMediaUrl: z.string().trim().max(2000).nullable().optional(),
   alternativeExerciseIds: z.array(z.string().trim().min(1)).max(8).default([]),
 });
 

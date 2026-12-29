@@ -1,13 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FolderOpen,
+  FolderPlus,
+  Image as ImageIcon,
+  Pencil,
+  Play,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  Video,
+  X,
+} from "lucide-react";
+import { getDownloadURL, ref as storageRef, uploadBytesResumable } from "firebase/storage";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import {
   BrandMediaPlaceholder,
+  extractInstagramEmbedUrl,
+  isDirectVideoUrl,
   YouTubeFacade,
 } from "@/components/media/YouTubeFacade";
+import { getFirebaseStorage } from "@/lib/firebase/client";
+import type { ExerciseFolderDoc } from "@/app/api/exercises/folders/route";
 import { Button } from "@/components/ui/button";
 import { useCoachParameters } from "@/hooks/useCoachParameters";
 import {
@@ -131,6 +148,70 @@ export default function CoachExerciseLibraryPage() {
   const [youtubeEndSec, setYoutubeEndSec] = useState("");
   const [fallbackMediaUrl, setFallbackMediaUrl] = useState("");
   const [alternativeIds, setAlternativeIds] = useState<string[]>([]);
+  const [alternativeSearch, setAlternativeSearch] = useState("");
+  const [allExercisesCatalog, setAllExercisesCatalog] = useState<ExerciseDoc[]>([]);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+
+  // Exercise folders (like Pizarras)
+  const [folders, setFolders] = useState<ExerciseFolderDoc[]>([]);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<ExerciseFolderDoc | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [folderExerciseIds, setFolderExerciseIds] = useState<string[]>([]);
+  const [folderSearch, setFolderSearch] = useState("");
+  const [savingFolder, setSavingFolder] = useState(false);
+
+  const loadFolders = useCallback(async () => {
+    if (!profile) return;
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const res = await fetch("/api/exercises/folders", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { items?: ExerciseFolderDoc[] };
+        setFolders(data.items ?? []);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, [profile, getIdToken]);
+
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+    async function init() {
+      try {
+        const token = await getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch("/api/exercises/folders", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as { items?: ExerciseFolderDoc[] };
+          setFolders(data.items ?? []);
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, getIdToken]);
+
+  const selectedFolder = useMemo(
+    () =>
+      selectedFolderId
+        ? folders.find((f) => f.id === selectedFolderId) ?? null
+        : null,
+    [folders, selectedFolderId]
+  );
 
   // Detail preview modal
   const [previewExercise, setPreviewExercise] = useState<ExerciseDoc | null>(
@@ -193,7 +274,11 @@ export default function CoachExerciseLibraryPage() {
         });
 
         const qLower = q.trim().toLowerCase();
+        const folderSet = selectedFolder
+          ? new Set(selectedFolder.exerciseIds)
+          : null;
         const filtered = scoped.filter((ex) => {
+          if (folderSet && !folderSet.has(ex.id)) return false;
           if (muscle && ex.primaryMuscle !== muscle) return false;
           if (equipment && !ex.equipment.includes(equipment)) return false;
           if (metricType && ex.defaultMetricType !== metricType) return false;
@@ -225,7 +310,7 @@ export default function CoachExerciseLibraryPage() {
         return null;
       }
     },
-    [profile, getIdToken, scopeFilter, page, pageLimit, q, muscle, equipment, metricType]
+    [profile, getIdToken, scopeFilter, page, pageLimit, q, muscle, equipment, metricType, selectedFolder]
   );
 
   function goToPage(nextPage: number) {
@@ -301,8 +386,12 @@ export default function CoachExerciseLibraryPage() {
     setYoutubeEndSec("");
     setFallbackMediaUrl("");
     setAlternativeIds([]);
+    setAlternativeSearch("");
     setFormError(null);
     setShowForm(true);
+    if (profile && allExercisesCatalog.length === 0) {
+      void loadCoachExercisesCached(profile.uid).then(setAllExercisesCatalog).catch(() => {});
+    }
   }
 
   function openEditForm(ex: ExerciseDoc) {
@@ -329,9 +418,276 @@ export default function CoachExerciseLibraryPage() {
     );
     setFallbackMediaUrl(ex.fallbackMediaUrl || "");
     setAlternativeIds(ex.alternativeExerciseIds || []);
+    setAlternativeSearch("");
     setFormError(null);
     setShowForm(true);
+    if (profile && allExercisesCatalog.length === 0) {
+      void loadCoachExercisesCached(profile.uid).then(setAllExercisesCatalog).catch(() => {});
+    }
   }
+
+  async function handleVideoFileUpload(file: File) {
+    if (!profile) return;
+    if (!file.type.startsWith("video/")) {
+      toast.error("Selecciona un archivo de video válido (MP4, MOV o WebM).");
+      return;
+    }
+    const maxBytes = 40 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      toast.error("El video supera el máximo permitido de 40 MB.");
+      return;
+    }
+
+    setUploadingVideo(true);
+    setUploadProgress(5);
+    setFormError(null);
+
+    try {
+      // Path A: <= 4 MB via server API (works without client Storage rules/CORS)
+      if (file.size <= 4 * 1024 * 1024) {
+        const token = await getIdToken();
+        if (!token) throw new Error("Sesión expirada.");
+        const formData = new FormData();
+        formData.append("file", file);
+        setUploadProgress(45);
+        const res = await fetch("/api/exercises/upload-video", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        const data = (await res.json()) as { url?: string; error?: string };
+        if (!res.ok || !data.url) {
+          throw new Error(data.error || "No se pudo subir el video.");
+        }
+        setUploadProgress(100);
+        setFallbackMediaUrl(data.url);
+        setYoutubeUrl("");
+        toast.success("Video subido y listo para previsualizar.");
+        return;
+      }
+
+      // Path B: > 4 MB up to 40 MB via Firebase Storage resumable client upload
+      const ext = file.name.split(".").pop()?.toLowerCase() || "mp4";
+      const path = `exercise-videos/${profile.uid}/${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 8)}.${ext}`;
+      const storage = getFirebaseStorage();
+      const sRef = storageRef(storage, path);
+
+      const url = await new Promise<string>((resolve, reject) => {
+        const task = uploadBytesResumable(sRef, file, {
+          contentType: file.type || "video/mp4",
+          cacheControl: "public, max-age=31536000",
+        });
+        task.on(
+          "state_changed",
+          (snap) => {
+            const pct = Math.round(
+              (snap.bytesTransferred / Math.max(1, snap.totalBytes)) * 100
+            );
+            setUploadProgress(Math.max(5, pct));
+          },
+          (err) => reject(err),
+          async () => {
+            try {
+              resolve(await getDownloadURL(task.snapshot.ref));
+            } catch (e) {
+              reject(e);
+            }
+          }
+        );
+      });
+
+      setFallbackMediaUrl(url);
+      setYoutubeUrl("");
+      toast.success("Video subido y listo para previsualizar.");
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "No se pudo subir el video. Verifica que Firebase Storage esté habilitado.";
+      toast.error("Error al subir video", msg);
+    } finally {
+      setUploadingVideo(false);
+      setUploadProgress(0);
+    }
+  }
+
+  async function handlePhotoFileUpload(file: File) {
+    if (!profile) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Selecciona una imagen válida (JPG, PNG o WebP).");
+      return;
+    }
+
+    setUploadingPhoto(true);
+    setFormError(null);
+    try {
+      // Compress on canvas (max 1200px wide, JPEG 82%) for fast upload & crisp display
+      const compressedBlob = await new Promise<Blob>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Formato de imagen inválido."));
+          img.onload = () => {
+            const maxDim = 1200;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const ratio = Math.min(maxDim / w, maxDim / h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              reject(new Error("Canvas no disponible."));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob(
+              (blob) => {
+                if (blob) resolve(blob);
+                else reject(new Error("No se pudo procesar la imagen."));
+              },
+              "image/jpeg",
+              0.82
+            );
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+
+      const token = await getIdToken();
+      if (!token) throw new Error("Sesión expirada.");
+      const formData = new FormData();
+      formData.append(
+        "file",
+        new File([compressedBlob], "ejercicio.jpg", { type: "image/jpeg" })
+      );
+
+      const res = await fetch("/api/exercises/upload-video", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || "No se pudo subir la foto.");
+      }
+
+      setFallbackMediaUrl(data.url);
+      setYoutubeUrl("");
+      toast.success("Foto subida y lista para previsualizar.");
+    } catch (err) {
+      toast.error(
+        "Error al subir foto",
+        err instanceof Error ? err.message : "Intenta nuevamente."
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  function openFolderModal(folder: ExerciseFolderDoc | null) {
+    setEditingFolder(folder);
+    setFolderName(folder?.name ?? "");
+    setFolderExerciseIds(folder?.exerciseIds ?? []);
+    setFolderSearch("");
+    setFolderModalOpen(true);
+    if (profile && allExercisesCatalog.length === 0) {
+      void loadCoachExercisesCached(profile.uid).then(setAllExercisesCatalog).catch(() => {});
+    }
+  }
+
+  async function handleSaveFolder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!folderName.trim()) return;
+    setSavingFolder(true);
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const isEdit = Boolean(editingFolder);
+      const res = await fetch("/api/exercises/folders", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(
+          isEdit
+            ? {
+                id: editingFolder!.id,
+                name: folderName.trim(),
+                exerciseIds: folderExerciseIds,
+              }
+            : {
+                name: folderName.trim(),
+                exerciseIds: folderExerciseIds,
+              }
+        ),
+      });
+      const data = (await res.json()) as { item?: ExerciseFolderDoc; error?: string };
+      if (!res.ok) {
+        toast.error(data.error || "No se pudo guardar la carpeta.");
+        return;
+      }
+      setFolderModalOpen(false);
+      setEditingFolder(null);
+      await loadFolders();
+      if (data.item) setSelectedFolderId(data.item.id);
+      toast.success(isEdit ? "Carpeta actualizada." : "Carpeta creada.");
+    } finally {
+      setSavingFolder(false);
+    }
+  }
+
+  async function handleDeleteFolder(folderId: string) {
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const res = await fetch(
+        `/api/exercises/folders?id=${encodeURIComponent(folderId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (res.ok) {
+        if (selectedFolderId === folderId) setSelectedFolderId(null);
+        await loadFolders();
+        toast.info("Carpeta eliminada.");
+      } else {
+        toast.error("No se pudo eliminar la carpeta.");
+      }
+    } catch {
+      toast.error("Error de conexión al eliminar la carpeta.");
+    }
+  }
+
+  const alternativePool = useMemo(() => {
+    const map = new Map<string, ExerciseDoc>();
+    for (const ex of allExercisesCatalog) map.set(ex.id, ex);
+    for (const ex of items) map.set(ex.id, ex);
+    return Array.from(map.values()).filter((ex) => ex.id !== editing?.id);
+  }, [allExercisesCatalog, items, editing?.id]);
+
+  const filteredAlternativeCandidates = useMemo(() => {
+    const term = alternativeSearch.trim().toLowerCase();
+    if (!term) return [];
+    return alternativePool
+      .filter((cand) => {
+        const haystack = `${cand.name} ${(cand.aliases ?? []).join(" ")} ${muscleLabel(
+          cand.primaryMuscle
+        )}`.toLowerCase();
+        return haystack.includes(term);
+      })
+      .slice(0, 12);
+  }, [alternativePool, alternativeSearch, muscleLabel]);
 
   function toggleEquipment(eq: EquipmentType) {
     setSelectedEquipment((prev) =>
@@ -357,6 +713,14 @@ export default function CoachExerciseLibraryPage() {
       const token = await getIdToken();
       if (!token) return;
 
+      // If user pasted an Instagram URL into the YouTube field, route it seamlessly to fallbackMediaUrl
+      const rawYt = youtubeUrl.trim();
+      const isIgInYt = Boolean(extractInstagramEmbedUrl(rawYt));
+      const finalYoutubeUrl = isIgInYt ? null : rawYt || null;
+      const finalFallbackMediaUrl = isIgInYt
+        ? rawYt
+        : fallbackMediaUrl.trim() || null;
+
       const payload = {
         ...(editing ? {} : { scope }),
         name,
@@ -367,10 +731,12 @@ export default function CoachExerciseLibraryPage() {
         unilateral,
         instructions,
         technicalCues: technicalCues.trim() || null,
-        youtubeUrl: youtubeUrl.trim() || null,
-        youtubeStartSec: youtubeStartSec ? Number(youtubeStartSec) : null,
-        youtubeEndSec: youtubeEndSec ? Number(youtubeEndSec) : null,
-        fallbackMediaUrl: fallbackMediaUrl.trim() || null,
+        youtubeUrl: finalYoutubeUrl,
+        youtubeStartSec:
+          finalYoutubeUrl && youtubeStartSec ? Number(youtubeStartSec) : null,
+        youtubeEndSec:
+          finalYoutubeUrl && youtubeEndSec ? Number(youtubeEndSec) : null,
+        fallbackMediaUrl: finalFallbackMediaUrl,
         alternativeExerciseIds: alternativeIds,
       };
 
@@ -489,6 +855,16 @@ export default function CoachExerciseLibraryPage() {
                 Ampliar catálogo
               </Button>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => openFolderModal(null)}
+              className="rounded-full text-[11px] sm:text-xs font-semibold h-8 sm:h-9 px-3 gap-1.5"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              Carpeta
+            </Button>
             <Button
               onClick={showForm ? () => setShowForm(false) : openCreateForm}
               className="hidden sm:inline-flex rounded-full font-bold uppercase tracking-wider px-5 h-10"
@@ -698,11 +1074,93 @@ export default function CoachExerciseLibraryPage() {
             </FormSection>
 
             <FormSection
-              title="3. Video de YouTube o Foto demostrativa"
-              description="Puedes agregar un video de YouTube (no listado o normal), una foto por URL, o ambos. Si lo dejas vacío se mostrará el logo de tu marca."
+              title="3. Video, Foto o Enlace (YouTube / Instagram)"
+              description="Sube un video o foto directo desde tu celular o PC, o pega un enlace de YouTube o Instagram público (Reel / Post). Si lo dejas vacío se mostrará tu logo."
             >
+              {/* Direct Video & Photo Upload (Mobile camera/gallery + PC file picker) */}
+              <div className="rounded-xl border border-dashed border-border bg-secondary/25 p-3.5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-accent/15 text-brand-accent">
+                      <Video className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-foreground">
+                        Subir video o foto desde tu dispositivo
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Video (MP4/MOV/WebM, máx. 40 MB) o Foto (JPG/PNG/WebP)
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {fallbackMediaUrl && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setFallbackMediaUrl("")}
+                        className="rounded-full h-8 px-2.5 text-xs"
+                      >
+                        Quitar
+                      </Button>
+                    )}
+                    <label
+                      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-border bg-card hover:border-brand-accent px-3 text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                        uploadingPhoto || uploadingVideo
+                          ? "opacity-60 pointer-events-none"
+                          : ""
+                      }`}
+                    >
+                      <ImageIcon className="h-3.5 w-3.5 text-brand-accent" />
+                      {uploadingPhoto ? "Subiendo..." : "Foto"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/*"
+                        disabled={uploadingPhoto || uploadingVideo}
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) void handlePhotoFileUpload(f);
+                        }}
+                      />
+                    </label>
+                    <label
+                      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-brand-accent text-brand-accent-fg px-3 text-xs font-bold uppercase tracking-wider cursor-pointer ${
+                        uploadingVideo || uploadingPhoto
+                          ? "opacity-60 pointer-events-none"
+                          : ""
+                      }`}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {uploadingVideo ? `${uploadProgress}%` : "Video"}
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime,video/*"
+                        disabled={uploadingVideo || uploadingPhoto}
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) void handleVideoFileUpload(f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+                {uploadingVideo && (
+                  <div className="h-1.5 w-full rounded-full bg-secondary overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-brand-accent transition-all duration-200"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
-                <label className={FIELD_LABEL_CLASS}>URL de YouTube (opcional)</label>
+                <label className={FIELD_LABEL_CLASS}>O enlace de YouTube (opcional)</label>
                 <input
                   type="url"
                   value={youtubeUrl}
@@ -714,13 +1172,13 @@ export default function CoachExerciseLibraryPage() {
 
               <div>
                 <label className={FIELD_LABEL_CLASS}>
-                  URL de foto / imagen demostrativa (opcional)
+                  Enlace de Instagram (Reel / Post), video o imagen (opcional)
                 </label>
                 <input
                   type="url"
                   value={fallbackMediaUrl}
                   onChange={(e) => setFallbackMediaUrl(e.target.value)}
-                  placeholder="https://.../foto-ejercicio.jpg"
+                  placeholder="https://www.instagram.com/reel/... o se completa al subir archivo"
                   className={FIELD_INPUT_CLASS}
                 />
               </div>
@@ -761,30 +1219,101 @@ export default function CoachExerciseLibraryPage() {
               />
             </FormSection>
 
-            {items.length > 0 && (
-              <FormSection
-                title="4. Alternativas aprobadas (opcional)"
-                description="El alumno podrá sustituir por una de estas opciones si no tiene el elemento."
-              >
-                <div className="max-h-36 overflow-y-auto rounded-xl border border-border bg-secondary/25 p-2.5 space-y-1.5">
-                  {items
-                    .filter((it) => it.id !== editing?.id)
-                    .map((cand) => (
-                      <label
-                        key={cand.id}
-                        className="flex items-center gap-2.5 text-xs py-1 px-1.5 rounded-lg hover:bg-secondary/50 cursor-pointer"
+            <FormSection
+              title="4. Alternativas aprobadas (opcional)"
+              description="Escribe el nombre o músculo para buscar y agregar ejercicios alternativos."
+            >
+              {/* Selected alternatives chips */}
+              {alternativeIds.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {alternativeIds.map((altId) => {
+                    const altEx = alternativePool.find((e) => e.id === altId);
+                    return (
+                      <span
+                        key={altId}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-brand-accent/40 bg-brand-accent/15 px-2.5 py-1 text-xs font-semibold text-foreground"
                       >
-                        <input
-                          type="checkbox"
-                          checked={alternativeIds.includes(cand.id)}
-                          onChange={() => toggleAlternative(cand.id)}
-                        />
-                        <span className="truncate">{cand.name}</span>
-                      </label>
-                    ))}
+                        <span className="truncate max-w-[200px]">
+                          {altEx?.name ?? altId}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleAlternative(altId)}
+                          aria-label="Quitar alternativa"
+                          className="text-muted-foreground hover:text-destructive"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
                 </div>
-              </FormSection>
-            )}
+              )}
+
+              {/* Contextual search input */}
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={alternativeSearch}
+                  onChange={(e) => setAlternativeSearch(e.target.value)}
+                  placeholder="Escribe para buscar alternativas (ej. sentadilla, glúteos...)"
+                  className={`${FIELD_INPUT_CLASS} pl-9 pr-8`}
+                />
+                {alternativeSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setAlternativeSearch("")}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {alternativeSearch.trim().length > 0 && (
+                <div className="max-h-44 overflow-y-auto rounded-xl border border-border bg-secondary/25 p-2 space-y-1">
+                  {filteredAlternativeCandidates.length === 0 ? (
+                    <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+                      No encontramos ejercicios para «{alternativeSearch}».
+                    </div>
+                  ) : (
+                    filteredAlternativeCandidates.map((cand) => {
+                      const checked = alternativeIds.includes(cand.id);
+                      return (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => toggleAlternative(cand.id)}
+                          className={`w-full flex items-center justify-between gap-2 text-left text-xs py-1.5 px-2.5 rounded-lg transition-colors ${
+                            checked
+                              ? "bg-brand-accent/15 text-foreground font-semibold"
+                              : "hover:bg-secondary/60 text-foreground"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">{cand.name}</div>
+                            <div className="text-[10px] text-muted-foreground truncate">
+                              {muscleLabel(cand.primaryMuscle)}
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold shrink-0 ${
+                              checked
+                                ? "text-brand-accent"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {checked ? "Seleccionado" : "+ Agregar"}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </FormSection>
 
             {formError && (
               <p className="text-xs text-destructive border-l-2 border-destructive pl-3 py-1">
@@ -793,6 +1322,55 @@ export default function CoachExerciseLibraryPage() {
             )}
           </form>
         </FormDrawer>
+
+        {/* Folder Bar (when coach has created exercise folders) */}
+        {folders.length > 0 && (
+          <div className="shrink-0 flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 sm:flex-none sm:w-64">
+              <FolderOpen className="h-3.5 w-3.5 text-brand-accent absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <select
+                value={selectedFolderId ?? ""}
+                onChange={(e) => {
+                  const val = e.target.value || null;
+                  applyFilterChange(() => setSelectedFolderId(val));
+                }}
+                aria-label="Filtrar por carpeta de ejercicios"
+                className="w-full h-9 rounded-xl border border-input bg-card pl-9 pr-7 text-xs font-semibold text-foreground cursor-pointer"
+              >
+                <option value="">Todas las carpetas ({folders.length})</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} ({f.exerciseIds.length})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {selectedFolder && (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openFolderModal(selectedFolder)}
+                  className="h-9 rounded-xl text-xs gap-1 px-2.5"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Editar carpeta
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  aria-label="Eliminar carpeta"
+                  onClick={() => void handleDeleteFolder(selectedFolder.id)}
+                  className="h-9 w-9 rounded-xl text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Filter Bar (Search + collapsible Filtros on mobile so exercises show immediately; full 5-col bar on desktop) */}
         <div className="shrink-0 space-y-2 lg:space-y-0 lg:grid lg:grid-cols-5 lg:gap-2.5">
@@ -930,11 +1508,25 @@ export default function CoachExerciseLibraryPage() {
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-16 h-11 rounded-lg overflow-hidden bg-secondary shrink-0">
                       {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={ex.name}
-                          className="w-full h-full object-cover"
-                        />
+                        extractInstagramEmbedUrl(thumbUrl) ? (
+                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-fuchsia-600/30 via-rose-500/25 to-amber-400/25 text-foreground">
+                            <Play className="h-4 w-4 fill-current" />
+                          </div>
+                        ) : isDirectVideoUrl(thumbUrl) ? (
+                          <video
+                            src={thumbUrl}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <img
+                            src={thumbUrl}
+                            alt={ex.name}
+                            className="w-full h-full object-cover"
+                          />
+                        )
                       ) : (
                         <BrandMediaPlaceholder compact />
                       )}
@@ -1021,20 +1613,40 @@ export default function CoachExerciseLibraryPage() {
                   >
                     {thumbUrl ? (
                       <>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={thumbUrl}
-                          alt={ex.name}
-                          loading="lazy"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        />
-                        {ex.youtubeVideoId && (
-                          <span className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/15 transition-colors">
+                        {extractInstagramEmbedUrl(thumbUrl) ? (
+                          <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-fuchsia-600/25 via-rose-500/20 to-amber-400/20">
                             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg shadow-md">
                               <Play className="h-4 w-4 fill-current ml-0.5" />
                             </span>
-                          </span>
+                            <span className="text-[10px] font-bold uppercase tracking-widest text-foreground/90">
+                              Instagram Reel / Video
+                            </span>
+                          </div>
+                        ) : isDirectVideoUrl(thumbUrl) ? (
+                          <video
+                            src={thumbUrl}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={thumbUrl}
+                            alt={ex.name}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
                         )}
+                        {(ex.youtubeVideoId || isDirectVideoUrl(thumbUrl)) &&
+                          !extractInstagramEmbedUrl(thumbUrl) && (
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/15 transition-colors">
+                              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-accent text-brand-accent-fg shadow-md">
+                                <Play className="h-4 w-4 fill-current ml-0.5" />
+                              </span>
+                            </span>
+                          )}
                       </>
                     ) : (
                       <BrandMediaPlaceholder />
@@ -1164,6 +1776,135 @@ export default function CoachExerciseLibraryPage() {
                 Siguiente
               </Button>
             </div>
+          </div>
+        )}
+
+        {/* Exercise Folder Create/Edit Modal */}
+        {folderModalOpen && (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4"
+            onClick={() => setFolderModalOpen(false)}
+          >
+            <form
+              onSubmit={handleSaveFolder}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-border bg-card p-5 space-y-4 shadow-2xl max-h-[85dvh] flex flex-col"
+            >
+              <div className="flex items-center justify-between gap-2 shrink-0">
+                <h2 className="font-display text-xl font-extrabold uppercase tracking-tight">
+                  {editingFolder ? "EDITAR CARPETA" : "NUEVA CARPETA"}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setFolderModalOpen(false)}
+                  aria-label="Cerrar"
+                  className="p-1 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5 shrink-0">
+                <label className={FIELD_LABEL_CLASS}>
+                  Nombre de la carpeta *
+                </label>
+                <input
+                  required
+                  value={folderName}
+                  onChange={(e) => setFolderName(e.target.value)}
+                  placeholder="Ej. Tren inferior, Preventivos fútbol, Core..."
+                  className={FIELD_INPUT_CLASS}
+                />
+              </div>
+
+              <div className="space-y-2 min-h-0 flex-1 flex flex-col">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold uppercase tracking-wider text-muted-foreground">
+                    Ejercicios en esta carpeta ({folderExerciseIds.length})
+                  </span>
+                </div>
+                <div className="relative shrink-0">
+                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={folderSearch}
+                    onChange={(e) => setFolderSearch(e.target.value)}
+                    placeholder="Buscar ejercicios para agregar..."
+                    className={`${FIELD_INPUT_CLASS} pl-9`}
+                  />
+                </div>
+                <div className="flex-1 min-h-[140px] max-h-60 overflow-y-auto rounded-xl border border-border bg-secondary/20 p-2 space-y-1">
+                  {(() => {
+                    const poolMap = new Map<string, ExerciseDoc>();
+                    for (const ex of allExercisesCatalog) poolMap.set(ex.id, ex);
+                    for (const ex of items) poolMap.set(ex.id, ex);
+                    const term = folderSearch.trim().toLowerCase();
+                    const list = Array.from(poolMap.values()).filter((ex) => {
+                      if (!term) return true;
+                      return `${ex.name} ${muscleLabel(ex.primaryMuscle)}`
+                        .toLowerCase()
+                        .includes(term);
+                    });
+                    if (list.length === 0) {
+                      return (
+                        <div className="py-4 text-center text-xs text-muted-foreground">
+                          Sin coincidencias.
+                        </div>
+                      );
+                    }
+                    return list.slice(0, 60).map((ex) => {
+                      const checked = folderExerciseIds.includes(ex.id);
+                      return (
+                        <label
+                          key={ex.id}
+                          className={`flex items-center gap-2.5 text-xs py-1.5 px-2 rounded-lg cursor-pointer transition-colors ${
+                            checked
+                              ? "bg-brand-accent/15 text-foreground font-semibold"
+                              : "hover:bg-secondary/50"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setFolderExerciseIds((prev) =>
+                                prev.includes(ex.id)
+                                  ? prev.filter((id) => id !== ex.id)
+                                  : [...prev, ex.id]
+                              )
+                            }
+                          />
+                          <span className="truncate flex-1">{ex.name}</span>
+                          <span className="text-[10px] text-muted-foreground shrink-0">
+                            {muscleLabel(ex.primaryMuscle)}
+                          </span>
+                        </label>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setFolderModalOpen(false)}
+                  className="rounded-full h-9 px-4 text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={savingFolder || !folderName.trim()}
+                  className="rounded-full h-9 px-5 text-xs font-bold uppercase tracking-wider"
+                >
+                  {savingFolder ? "Guardando..." : "Guardar carpeta"}
+                </Button>
+              </div>
+            </form>
           </div>
         )}
 
